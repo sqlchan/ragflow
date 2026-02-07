@@ -13,6 +13,12 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+search 模块：检索与搜索编排。
+
+封装对文档库（DocStore）的检索流程：关键词/向量/混合搜索、过滤、高亮、聚合、
+重排序（词法+向量或重排模型）、分页，以及基于目录/子块的扩展检索和标签相关逻辑。
+"""
 import asyncio
 import json
 import logging
@@ -31,26 +37,35 @@ from common.constants import PAGERANK_FLD, TAG_FLD
 from common import settings
 
 
-def index_name(uid): return f"ragflow_{uid}"
+def index_name(uid):
+    """根据租户/用户 id 生成 RAGFlow 索引名。"""
+    return f"ragflow_{uid}"
 
 
 class Dealer:
+    """
+    检索处理核心类。负责：构建检索请求、调用文档库搜索、高亮与聚合、
+    混合检索时的融合与重排序、引用插入、标签与目录/子块扩展检索等。
+    """
+
     def __init__(self, dataStore: DocStoreConnection):
-        self.qryr = query.FulltextQueryer()
-        self.dataStore = dataStore
+        self.qryr = query.FulltextQueryer()  # 全文查询构建
+        self.dataStore = dataStore  # 文档库连接（ES/Infinity）
 
     @dataclass
     class SearchResult:
-        total: int
-        ids: list[str]
-        query_vector: list[float] | None = None
-        field: dict | None = None
-        highlight: dict | None = None
-        aggregation: list | dict | None = None
-        keywords: list[str] | None = None
-        group_docs: list[list] | None = None
+        """单次搜索的返回结构。"""
+        total: int  # 命中总数
+        ids: list[str]  # 命中的 chunk id 列表
+        query_vector: list[float] | None = None  # 查询向量（若为向量/混合检索）
+        field: dict | None = None  # 每个 id 的字段键值
+        highlight: dict | None = None  # 高亮片段
+        aggregation: list | dict | None = None  # 聚合结果（如按文档名统计）
+        keywords: list[str] | None = None  # 从问题中提取的关键词
+        group_docs: list[list] | None = None  # 按文档分组结果，可选
 
     def get_vector(self, txt, emb_mdl, topk=10, similarity=0.1):
+        """将文本编码为向量并封装为稠密检索表达式（MatchDenseExpr）。"""
         qv, _ = emb_mdl.encode_queries(txt)
         shape = np.array(qv).shape
         if len(shape) > 1:
@@ -61,6 +76,7 @@ class Dealer:
         return MatchDenseExpr(vector_column_name, embedding_data, 'float', 'cosine', topk, {"similarity": similarity})
 
     def get_filters(self, req):
+        """从请求中提取过滤条件：kb_ids、doc_ids、知识图谱/实体/可用性等。"""
         condition = dict()
         for key, field in {"kb_ids": "kb_id", "doc_ids": "doc_id"}.items():
             if key in req and req[key] is not None:
@@ -78,6 +94,11 @@ class Dealer:
                highlight: bool | list | None = None,
                rank_feature: dict | None = None
                ):
+        """
+        执行一次搜索。无 question 时仅按过滤条件与排序返回；有 question 时构建全文表达式，
+        可选结合向量（emb_mdl）做混合检索，并做高亮、聚合。无结果时可能放宽 min_match 再试一次。
+        :return: SearchResult(total, ids, query_vector, field, highlight, aggregation, keywords)
+        """
         if highlight is None:
             highlight = False
 
@@ -173,10 +194,15 @@ class Dealer:
 
     @staticmethod
     def trans2floats(txt):
+        """将制表符分隔的字符串转为 float 列表。"""
         return [get_float(t) for t in txt.split("\t")]
 
     def insert_citations(self, answer, chunks, chunk_v,
                          embd_mdl, tkweight=0.1, vtweight=0.9):
+        """
+        在答案文本中为与 chunks 最相关的句子插入引用标记 [ID:i]。
+        按句切分答案，对每句与 chunk 做混合相似度，超过阈值则挂上对应 chunk 下标。
+        """
         assert len(chunks) == len(chunk_v)
         if not chunks:
             return answer, set([])
@@ -266,7 +292,10 @@ class Dealer:
         return res, seted
 
     def _rank_feature_scores(self, query_rfea, search_res):
-        ## For rank feature(tag_fea) scores.
+        """
+        计算排序特征分：基于 query 的 rank 特征（如 tag）与各 chunk 的 tag 分做归一化内积，
+        再与 pagerank 等相加，用于重排序时的额外加分。
+        """
         rank_fea = []
         pageranks = []
         for chunk_id in search_res.ids:
@@ -296,6 +325,11 @@ class Dealer:
                vtweight=0.7, cfield="content_ltks",
                rank_feature: dict | None = None
                ):
+        """
+        对搜索结果做重排序：用查询向量与各 chunk 向量、查询词与各 chunk 词做混合相似度，
+        并加上 rank_feature 分（tag/pagerank 等）。不调用外部重排模型。
+        :return: (综合分数组, 词法分数组, 向量分数组)
+        """
         _, keywords = self.qryr.question(query)
         vector_size = len(sres.query_vector)
         vector_column = f"q_{vector_size}_vec"
@@ -334,6 +368,10 @@ class Dealer:
     def rerank_by_model(self, rerank_mdl, sres, query, tkweight=0.3,
                         vtweight=0.7, cfield="content_ltks",
                         rank_feature: dict | None = None):
+        """
+        使用外部重排模型对 sres 重排序：词法相似度 + 模型相似度 + rank_feature 分。
+        :return: (综合分数组, 词法分数组, 向量/模型分数组)
+        """
         _, keywords = self.qryr.question(query)
 
         for i in sres.ids:
@@ -355,6 +393,7 @@ class Dealer:
         return tkweight * np.array(tksim) + vtweight * vtsim + rank_fea, tksim, vtsim
 
     def hybrid_similarity(self, ans_embd, ins_embd, ans, inst):
+        """答案与候选的混合相似度（向量 + 词法），委托给 FulltextQueryer。"""
         return self.qryr.hybrid_similarity(ans_embd,
                                            ins_embd,
                                            rag_tokenizer.tokenize(ans).split(),
@@ -377,6 +416,10 @@ class Dealer:
             highlight=False,
             rank_feature: dict | None = {PAGERANK_FLD: 10},
     ):
+        """
+        完整检索流程：搜索（关键词+向量融合）→ 可选重排序 → 按相似度阈值过滤 → 分页。
+        返回命中的 chunk 列表、总数、以及按文档聚合的统计（doc_aggs）。
+        """
         ranks = {"total": 0, "chunks": [], "doc_aggs": {}}
         if not question:
             return ranks
@@ -510,6 +553,7 @@ class Dealer:
         return ranks
 
     def sql_retrieval(self, sql, fetch_size=128, format="json"):
+        """直接执行 SQL 检索（依赖文档库支持），返回结果表。"""
         tbl = self.dataStore.sql(sql, fetch_size, format)
         return tbl
 
@@ -518,6 +562,9 @@ class Dealer:
                    offset=0,
                    fields=["docnm_kwd", "content_with_weight", "img_id"],
                    sort_by_position: bool = False):
+        """
+        获取指定文档下的 chunk 列表，支持分页与按位置排序。
+        """
         condition = {"doc_id": doc_id}
 
         fields_set = set(fields or [])
@@ -549,18 +596,21 @@ class Dealer:
         return res
 
     def all_tags(self, tenant_id: str, kb_ids: list[str], S=1000):
+        """获取当前知识库下的全部标签聚合列表（用于标签统计/筛选）。"""
         if not self.dataStore.index_exist(index_name(tenant_id), kb_ids[0]):
             return []
         res = self.dataStore.search([], [], {}, [], OrderByExpr(), 0, 0, index_name(tenant_id), kb_ids, ["tag_kwd"])
         return self.dataStore.get_aggregation(res, "tag_kwd")
 
     def all_tags_in_portion(self, tenant_id: str, kb_ids: list[str], S=1000):
+        """获取各标签在文档中的占比（归一化比例），用于 TF 等计算。"""
         res = self.dataStore.search([], [], {}, [], OrderByExpr(), 0, 0, index_name(tenant_id), kb_ids, ["tag_kwd"])
         res = self.dataStore.get_aggregation(res, "tag_kwd")
         total = np.sum([c for _, c in res])
         return {t: (c + 1) / (total + S) for t, c in res}
 
     def tag_content(self, tenant_id: str, kb_ids: list[str], doc, all_tags, topn_tags=3, keywords_topn=30, S=1000):
+        """根据文档内容检索匹配的 tag，计算特征分并写回 doc[TAG_FLD]。"""
         idx_nm = index_name(tenant_id)
         match_txt = self.qryr.paragraph(doc["title_tks"] + " " + doc["content_ltks"], doc.get("important_kwd", []),
                                         keywords_topn)
@@ -575,6 +625,7 @@ class Dealer:
         return True
 
     def tag_query(self, question: str, tenant_ids: str | list[str], kb_ids: list[str], all_tags, topn_tags=3, S=1000):
+        """根据用户问题检索匹配的 tag，返回与问题最相关的 topn 标签及权重，用于排序特征。"""
         if isinstance(tenant_ids, str):
             idx_nms = index_name(tenant_ids)
         else:
@@ -590,6 +641,10 @@ class Dealer:
         return {a.replace(".", "_"): max(1, c) for a, c in tag_fea}
 
     def retrieval_by_toc(self, query: str, chunks: list[dict], tenant_ids: list[str], chat_mdl, topn: int = 6):
+        """
+        基于目录的检索：从当前 chunks 中选出最相关文档，取该文档的 TOC 内容，
+        用 LLM 选出与 query 最相关的目录项，并拉取对应 chunk 合并进结果后按相似度取 topn。
+        """
         if not chunks:
             return []
         idx_nms = [index_name(tid) for tid in tenant_ids]
@@ -653,6 +708,10 @@ class Dealer:
         return sorted(chunks, key=lambda x: x["similarity"] * -1)[:topn]
 
     def retrieval_by_children(self, chunks: list[dict], tenant_ids: list[str]):
+        """
+        按子块合并：将带有 mom_id 的 chunk 从列表中移除，按母块 id 聚合，
+        用母块内容与子块的综合信息拼成一条记录（内容合并、相似度取平均），再按相似度排序返回。
+        """
         if not chunks:
             return []
         idx_nms = [index_name(tid) for tid in tenant_ids]
