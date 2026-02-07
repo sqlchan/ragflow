@@ -12,6 +12,26 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
+
+"""
+任务执行器：负责从 Redis 队列消费文档入库等任务并执行。
+
+文档入库流程概览：
+  1. collect()          从 Redis 队列拉取任务
+  2. handle_task()      单次处理：collect → do_handle_task → ack
+  3. do_handle_task()   按 task_type 分发：
+     - memory           保存到记忆
+     - dataflow         画布流水线：Pipeline.run → embedding → insert_es
+     - raptor           对已有文档做 RAPTOR 层次摘要并写入
+     - graphrag         对已有文档做知识图谱并写入
+     - 默认（解析任务） 标准流程如下
+  4. 标准解析流程：
+     init_kb()           初始化/确认知识库索引
+     build_chunks()      从 MinIO 取文件 → 解析分块 → 可选关键词/问题/元数据/标签 → 图片上传
+     embedding()        对 chunks 向量化（q_*_vec）
+     insert_es()        先写母块再写 chunks 到 ES/Infinity，更新任务 chunk_ids
+     可选：build_TOC()   生成目录 chunk 并写入
+"""
 import asyncio
 import socket
 import concurrent
@@ -71,8 +91,10 @@ from common.exceptions import TaskCanceledException
 from common import settings
 from common.constants import PAGERANK_FLD, TAG_FLD, SVR_CONSUMER_GROUP_NAME
 
+# ========== 文档入库相关常量 ==========
 BATCH_SIZE = 64
 
+# 解析器类型到具体解析模块的映射（用于文档分块）
 FACTORY = {
     "general": naive,
     ParserType.NAIVE.value: naive,
@@ -92,6 +114,7 @@ FACTORY = {
     ParserType.TAG.value: tag
 }
 
+# 任务类型到流水线任务类型的映射（用于流水线日志）
 TASK_TYPE_TO_PIPELINE_TASK_TYPE = {
     "dataflow": PipelineTaskType.PARSE,
     "raptor": PipelineTaskType.RAPTOR,
@@ -125,6 +148,7 @@ stop_event = threading.Event()
 
 
 def signal_handler(sig, frame):
+    """收到 SIGINT/SIGTERM 时设置 stop_event 并退出进程。"""
     logging.info("Received interrupt signal, shutting down...")
     stop_event.set()
     time.sleep(1)
@@ -132,6 +156,7 @@ def signal_handler(sig, frame):
 
 
 def set_progress(task_id, from_page=0, to_page=-1, prog=None, msg="Processing..."):
+    """更新任务进度与进度信息到数据库，若任务已取消则抛出 TaskCanceledException。"""
     try:
         if prog is not None and prog < 0:
             msg = "[ERROR]" + msg
@@ -164,6 +189,11 @@ def set_progress(task_id, from_page=0, to_page=-1, prog=None, msg="Processing...
 
 
 async def collect():
+    """
+    从 Redis 任务队列中拉取一个待处理的文档/任务。
+    优先消费未确认的迭代器中的消息，否则从各服务队列按序消费。
+    返回 (redis_msg, task) 或 (None, None)；任务不存在或已取消时 ack 后返回 None。
+    """
     global CONSUMER_NAME, DONE_TASKS, FAILED_TASKS
     global UNACKED_ITERATOR
 
@@ -228,19 +258,28 @@ async def collect():
 
 
 async def get_storage_binary(bucket, name):
+    """从对象存储（MinIO）异步获取文件的二进制内容。"""
     return await asyncio.to_thread(settings.STORAGE_IMPL.get, bucket, name)
 
 
 @timeout(60 * 80, 1)
 async def build_chunks(task, progress_callback):
+    """
+    文档入库核心步骤之一：构建分块（chunks）。
+    流程：校验文件大小 → 从 MinIO 拉取文件二进制 → 按 parser 分块 →
+    为每个 chunk 生成 id、上传图片到 MinIO → 可选：自动关键词/问题/元数据/标签。
+    返回 doc 列表（每个元素为一条可写入 ES 的 chunk 记录）。
+    """
     if task["size"] > settings.DOC_MAXIMUM_SIZE:
         set_progress(task["id"], prog=-1, msg="File size exceeds( <= %dMb )" %
                                               (int(settings.DOC_MAXIMUM_SIZE / 1024 / 1024)))
         return []
 
+    # 根据解析器类型选择分块实现（naive/paper/table 等）
     chunker = FACTORY[task["parser_id"].lower()]
     try:
         st = timer()
+        # 从 MinIO 获取文件：先解析存储地址再拉取二进制
         bucket, name = File2DocumentService.get_storage_address(doc_id=task["doc_id"])
         binary = await get_storage_binary(bucket, name)
         logging.info("From minio({}) {}/{}".format(timer() - st, task["location"], task["name"]))
@@ -258,6 +297,7 @@ async def build_chunks(task, progress_callback):
         raise
 
     try:
+        # 使用所选解析器进行分块（受 chunk_limiter 并发控制）
         async with chunk_limiter:
             cks = await asyncio.to_thread(
                 chunker.chunk,
@@ -279,6 +319,7 @@ async def build_chunks(task, progress_callback):
         logging.exception("Chunking {}/{} got exception".format(task["location"], task["name"]))
         raise
 
+    # 构造每条 chunk 的公共字段，并逐条处理：生成 id、处理图片、写入 MinIO
     docs = []
     doc = {
         "doc_id": task["doc_id"],
@@ -290,6 +331,7 @@ async def build_chunks(task, progress_callback):
 
     @timeout(60)
     async def upload_to_minio(document, chunk):
+        """单条 chunk：深拷贝 document 并合并 chunk，生成 id；若有图片则上传到 MinIO 并写入 docs。"""
         try:
             d = copy.deepcopy(document)
             d.update(chunk)
@@ -324,6 +366,7 @@ async def build_chunks(task, progress_callback):
     el = timer() - st
     logging.info("MINIO PUT({}) cost {:.3f} s".format(task["name"], el))
 
+    # 可选：为每个 chunk 自动生成关键词（important_kwd / important_tks）
     if task["parser_config"].get("auto_keywords", 0):
         st = timer()
         progress_callback(msg="Start to generate keywords for every chunk ...")
@@ -357,6 +400,7 @@ async def build_chunks(task, progress_callback):
             raise
         progress_callback(msg="Keywords generation {} chunks completed in {:.2f}s".format(len(docs), timer() - st))
 
+    # 可选：为每个 chunk 自动生成问题（question_kwd / question_tks）
     if task["parser_config"].get("auto_questions", 0):
         st = timer()
         progress_callback(msg="Start to generate questions for every chunk ...")
@@ -389,6 +433,7 @@ async def build_chunks(task, progress_callback):
             raise
         progress_callback(msg="Question generation {} chunks completed in {:.2f}s".format(len(docs), timer() - st))
 
+    # 可选：为每个 chunk 生成元数据（metadata_obj），并回写文档的 meta_fields
     if task["parser_config"].get("enable_metadata", False) and task["parser_config"].get("metadata"):
         st = timer()
         progress_callback(msg="Start to generate meta-data for every chunk ...")
@@ -434,6 +479,7 @@ async def build_chunks(task, progress_callback):
                 DocumentService.update_by_id(task["doc_id"], {"meta_fields": metadata})
         progress_callback(msg="Question generation {} chunks completed in {:.2f}s".format(len(docs), timer() - st))
 
+    # 可选：基于知识库标签为 chunk 打标签（先检索相似标签，再对未命中者做 LLM 标注）
     if task["kb_parser_config"].get("tag_kb_ids", []):
         progress_callback(msg="Start to tag for every chunk ...")
         kb_ids = task["kb_parser_config"]["tag_kb_ids"]
@@ -503,6 +549,7 @@ async def build_chunks(task, progress_callback):
 
 
 def build_TOC(task, docs, progress_callback):
+    """根据文档分块生成目录（TOC），返回一个表示目录的 chunk 字典，供后续写入 ES。"""
     progress_callback(msg="Start to generate table of content ...")
     chat_mdl = LLMBundle(task["tenant_id"], LLMType.CHAT, llm_name=task["llm_id"], lang=task["language"])
     docs = sorted(docs, key=lambda d: (
@@ -539,11 +586,18 @@ def build_TOC(task, docs, progress_callback):
 
 
 def init_kb(row, vector_size: int):
+    """初始化知识库在文档引擎（ES/Infinity）中的索引。"""
     idxnm = search.index_name(row["tenant_id"])
     return settings.docStoreConn.create_idx(idxnm, row.get("kb_id", ""), vector_size)
 
 
 async def embedding(docs, mdl, parser_config=None, callback=None):
+    """
+    文档入库核心步骤之二：对分块做向量化。
+    使用标题（或 docnm_kwd）与内容（优先 question_kwd，否则 content_with_weight）生成向量，
+    支持标题权重 filename_embd_weight。为每条 doc 写入 q_{dim}_vec 字段。
+    返回 (总 token 数, 向量维度)。
+    """
     if parser_config is None:
         parser_config = {}
     tts, cnts = [], []
@@ -598,6 +652,10 @@ async def embedding(docs, mdl, parser_config=None, callback=None):
 
 
 async def run_dataflow(task: dict):
+    """
+    执行数据流/画布流水线任务：加载 DSL → Pipeline.run 解析文档得到 chunks →
+    若无向量则做 embedding → 规范化 chunk 字段 → insert_es → 更新文档统计与流水线日志。
+    """
     from api.db.services.canvas_service import UserCanvasService
     from rag.flow.pipeline import Pipeline
 
@@ -740,6 +798,10 @@ async def run_dataflow(task: dict):
 
 @timeout(3600)
 async def run_raptor_for_kb(row, kb_parser_config, chat_mdl, embd_mdl, vector_size, callback=None, doc_ids=[]):
+    """
+    对知识库内指定文档执行 RAPTOR：按文件或全库聚合 chunk，聚类后调用 Raptor 生成摘要并向量化，
+    返回 (新生成的 chunk 列表, 消耗的 token 数)。
+    """
     fake_doc_id = GRAPH_RAPTOR_FAKE_DOC_ID
 
     raptor_config = kb_parser_config.get("raptor", {})
@@ -807,6 +869,7 @@ async def run_raptor_for_kb(row, kb_parser_config, chat_mdl, embd_mdl, vector_si
 
 
 async def delete_image(kb_id, chunk_id):
+    """从对象存储中删除指定 chunk 关联的图片（受 minio_limiter 限制）。"""
     try:
         async with minio_limiter:
             settings.STORAGE_IMPL.delete(kb_id, chunk_id)
@@ -816,6 +879,13 @@ async def delete_image(kb_id, chunk_id):
 
 
 async def insert_es(task_id, task_tenant_id, task_dataset_id, chunks, progress_callback):
+    """
+    文档入库核心步骤之三：将分块写入文档引擎（ES/Infinity）。
+    若有 mom/mom_with_weight 则先批量插入「母块」再插入普通 chunks；
+    按 DOC_BULK_SIZE 分批写入，并更新任务的 chunk_ids。任务取消或失败时清理已写入的 chunk。
+    返回 True 表示成功，False 表示任务已取消或写入失败。
+    """
+    # 收集并去重「母块」（mom），先写入母块再写子块
     mothers = []
     mother_ids = set([])
     for ck in chunks:
@@ -838,6 +908,7 @@ async def insert_es(task_id, task_tenant_id, task_dataset_id, chunks, progress_c
                 del mom_ck[fld]
         mothers.append(mom_ck)
 
+    # 先批量插入母块
     for b in range(0, len(mothers), settings.DOC_BULK_SIZE):
         await asyncio.to_thread(settings.docStoreConn.insert, mothers[b:b + settings.DOC_BULK_SIZE],
                                 search.index_name(task_tenant_id), task_dataset_id, )
@@ -846,6 +917,7 @@ async def insert_es(task_id, task_tenant_id, task_dataset_id, chunks, progress_c
             progress_callback(-1, msg="Task has been canceled.")
             return False
 
+    # 按批将 chunks 写入文档引擎，并更新任务已写入的 chunk_ids
     for b in range(0, len(chunks), settings.DOC_BULK_SIZE):
         doc_store_result = await asyncio.to_thread(settings.docStoreConn.insert, chunks[b:b + settings.DOC_BULK_SIZE],
                                                    search.index_name(task_tenant_id), task_dataset_id, )
@@ -885,6 +957,15 @@ async def insert_es(task_id, task_tenant_id, task_dataset_id, chunks, progress_c
 
 @timeout(60 * 60 * 3, 1)
 async def do_handle_task(task):
+    """
+    文档入库任务处理入口：根据 task_type 分发到不同流程。
+    - memory: 保存到记忆
+    - dataflow: 运行画布/数据流流水线（解析+向量+写入 ES）
+    - raptor: 对已有文档做 RAPTOR 层次摘要并写入
+    - graphrag: 对已有文档做知识图谱构建
+    - mindmap: 占位
+    - 默认: 标准解析流程 = build_chunks → embedding → insert_es（可选 TOC）
+    """
     task_type = task.get("task_type", "")
 
     if task_type == "memory":
@@ -911,10 +992,10 @@ async def do_handle_task(task):
     toc_thread = None
     executor = concurrent.futures.ThreadPoolExecutor()
 
-    # prepare the progress callback function
+    # 进度回调：用于在各步骤中更新任务进度与提示信息
     progress_callback = partial(set_progress, task_id, task_from_page, task_to_page)
 
-    # FIXME: workaround, Infinity doesn't support table parsing method, this check is to notify user
+    # FIXME: Infinity 不支持 table 解析方式，此处提前报错提示用户
     lower_case_doc_engine = settings.DOC_ENGINE.lower()
     if lower_case_doc_engine == 'infinity' and task['parser_id'].lower() == 'table':
         error_message = "Table parsing method is not supported by Infinity, please use other parsing methods or use Elasticsearch as the document engine."
@@ -927,7 +1008,7 @@ async def do_handle_task(task):
         return
 
     try:
-        # bind embedding model
+        # 绑定嵌入模型并获取向量维度，用于后续创建索引与向量化
         embedding_model = LLMBundle(task_tenant_id, LLMType.EMBEDDING, llm_name=task_embedding_id, lang=task_language)
         vts, _ = embedding_model.encode(["ok"])
         vector_size = len(vts[0])
@@ -937,12 +1018,14 @@ async def do_handle_task(task):
         logging.exception(error_message)
         raise
 
+    # 确保知识库在文档引擎中已有对应索引
     init_kb(task, vector_size)
 
     if task_type[:len("dataflow")] == "dataflow":
         await run_dataflow(task)
         return
 
+    # RAPTOR：对知识库内已有文档做层次摘要，生成新 chunk 并写入
     if task_type == "raptor":
         ok, kb = KnowledgebaseService.get_by_id(task_dataset_id)
         if not ok:
@@ -994,7 +1077,7 @@ async def do_handle_task(task):
             )
         if fake_doc_ids := task.get("doc_ids", []):
             task_doc_id = fake_doc_ids[0]  # use the first document ID to represent this task for logging purposes
-    # Either using graphrag or Standard chunking methods
+    # GraphRAG：对知识库内文档构建知识图谱并写入
     elif task_type == "graphrag":
         ok, kb = KnowledgebaseService.get_by_id(task_dataset_id)
         if not ok:
@@ -1048,7 +1131,7 @@ async def do_handle_task(task):
         pass
         return
     else:
-        # Standard chunking methods
+        # 标准文档解析流程：分块 → 向量化 → 写入 ES（可选 TOC）
         start_ts = timer()
         chunks = await build_chunks(task, progress_callback)
         logging.info("Build document {}: {:.2f}s".format(task_document_name, timer() - start_ts))
@@ -1068,6 +1151,7 @@ async def do_handle_task(task):
         progress_message = "Embedding chunks ({:.2f}s)".format(timer() - start_ts)
         logging.info(progress_message)
         progress_callback(msg=progress_message)
+        # naive 解析且开启目录抽取时，在子线程中生成 TOC，主流程继续写入 chunks
         if task["parser_id"].lower() == "naive" and task["parser_config"].get("toc_extraction", False):
             toc_thread = executor.submit(build_TOC, task, chunks, progress_callback)
 
@@ -1075,6 +1159,7 @@ async def do_handle_task(task):
     start_ts = timer()
 
     async def _maybe_insert_es(_chunks):
+        """若任务未取消则执行 insert_es，返回是否写入成功。"""
         if has_canceled(task_id):
             return True
         insert_result = await insert_es(task_id, task_tenant_id, task_dataset_id, _chunks, progress_callback)
@@ -1114,6 +1199,7 @@ async def do_handle_task(task):
         )
 
     finally:
+        # 任务取消时：从文档引擎中删除本任务已写入的 doc_id 对应数据
         if has_canceled(task_id):
             try:
                 exists = await asyncio.to_thread(
@@ -1134,6 +1220,10 @@ async def do_handle_task(task):
 
 
 async def handle_task():
+    """
+    单次任务处理循环：从队列 collect 一个任务，执行 do_handle_task，记录成功/失败并 ack 消息。
+    无任务时 sleep 5 秒。
+    """
     global DONE_TASKS, FAILED_TASKS
     redis_msg, task = await collect()
     if not task:
@@ -1188,6 +1278,7 @@ async def get_server_ip() -> str:
 
 
 async def report_status():
+    """定时上报 worker 心跳（IP、pending/lag、当前任务等）到 Redis，并清理过期 worker。"""
     global CONSUMER_NAME, BOOT_AT, PENDING_TASKS, LAG_TASKS, DONE_TASKS, FAILED_TASKS
     REDIS_CONN.sadd("TASKEXE", CONSUMER_NAME)
     redis_lock = RedisDistributedLock("clean_task_executor", lock_value=CONSUMER_NAME, timeout=60)
@@ -1242,6 +1333,7 @@ async def report_status():
 
 
 async def task_manager():
+    """在 task_limiter 控制下执行一次 handle_task，完成后释放信号量。"""
     try:
         await handle_task()
     finally:
@@ -1249,7 +1341,8 @@ async def task_manager():
 
 
 async def main():
-    # Stagger executor startup to prevent connection storm to Infinity
+    """主入口：延迟启动以平滑连接、初始化配置与信号，然后循环拉取任务（task_manager）并上报心跳（report_status）。"""
+    # 错峰启动，避免多 worker 同时连接 Infinity/ES
     # Extract worker number from CONSUMER_NAME (e.g., "task_executor_abc123_5" -> 5)
     try:
         worker_num = int(CONSUMER_NAME.rsplit("_", 1)[-1])
