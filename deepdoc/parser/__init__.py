@@ -14,6 +14,9 @@
 #  limitations under the License.
 #
 
+# deepdoc 解析器模块：统一导出各类文档解析器，供 RAG 文档解析流水线使用。
+# 支持的格式：PDF、Word(docx)、Excel、PPT、HTML、JSON、Markdown、纯文本。
+
 from .docx_parser import RAGFlowDocxParser as DocxParser
 from .excel_parser import RAGFlowExcelParser as ExcelParser
 from .html_parser import RAGFlowHtmlParser as HtmlParser

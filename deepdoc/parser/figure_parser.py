@@ -13,6 +13,9 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+# 图表/图片增强解析：使用视觉模型对已有图片（来自 Docx/Excel/PDF 等）生成或增强描述，
+# 提供 docx/pdf/xlsx 的 wrapper，将 (图, 描述列表) 转为统一表格/块格式。
+
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from PIL import Image
@@ -25,6 +28,7 @@ from rag.prompts.generator import vision_llm_figure_describe_prompt
 
 
 def vision_figure_parser_figure_data_wrapper(figures_data_without_positions):
+    """将无位置信息的 (描述, 图) 列表转为 VisionFigureParser 所需的 ( (图, [描述]), 位置) 格式。"""
     if not figures_data_without_positions:
         return []
     return [
@@ -37,7 +41,8 @@ def vision_figure_parser_figure_data_wrapper(figures_data_without_positions):
     ]
 
 
-def vision_figure_parser_docx_wrapper(sections, tbls, callback=None,**kwargs):
+def vision_figure_parser_docx_wrapper(sections, tbls, callback=None, **kwargs):
+    """用视觉模型对 Docx 解析出的图表进行描述增强，将结果追加到 tbls 并返回。"""
     if not sections:
         return tbls
     try:
@@ -55,7 +60,8 @@ def vision_figure_parser_docx_wrapper(sections, tbls, callback=None,**kwargs):
             callback(0.8, f"Visual model error: {e}. Skipping figure parsing enhancement.")
     return tbls
 
-def vision_figure_parser_figure_xlsx_wrapper(images,callback=None, **kwargs):
+def vision_figure_parser_figure_xlsx_wrapper(images, callback=None, **kwargs):
+    """用视觉模型对 Excel 中提取的图片生成描述，返回增强后的图表块列表。"""
     tbls = []
     if not images:
         return []
@@ -82,6 +88,7 @@ def vision_figure_parser_figure_xlsx_wrapper(images,callback=None, **kwargs):
     return tbls
 
 def vision_figure_parser_pdf_wrapper(tbls, callback=None, **kwargs):
+    """从 PDF 解析得到的 tbls 中筛出图片项，用视觉模型增强描述后替换回 tbls 并返回。"""
     if not tbls:
         return []
     try:
@@ -110,6 +117,8 @@ shared_executor = ThreadPoolExecutor(max_workers=10)
 
 
 class VisionFigureParser:
+    """对多张图片批量调用视觉模型生成/补全描述，支持带位置与不带位置两种 figures_data 格式。"""
+
     def __init__(self, vision_model, figures_data, *args, **kwargs):
         self.vision_model = vision_model
         self._extract_figures_info(figures_data)
@@ -117,6 +126,7 @@ class VisionFigureParser:
         assert not self.positions or (len(self.figures) == len(self.positions))
 
     def _extract_figures_info(self, figures_data):
+        """从 ((图, [描述]), 位置列表) 或 (图, [描述]) 格式解析出 figures、descriptions、positions。"""
         self.figures = []
         self.descriptions = []
         self.positions = []
@@ -135,6 +145,7 @@ class VisionFigureParser:
                 self.descriptions.append(item[1])
 
     def _assemble(self):
+        """将 figures + descriptions + positions 重新组装为 ((图, 描述), 位置?) 列表。"""
         self.assembled = []
         self.has_positions = len(self.positions) != 0
         for i in range(len(self.figures)):
@@ -152,6 +163,7 @@ class VisionFigureParser:
         return self.assembled
 
     def __call__(self, **kwargs):
+        """并发调用视觉模型为每张图生成描述，更新 self.descriptions 后 _assemble 并返回 assembled。"""
         callback = kwargs.get("callback", lambda prog, msg: None)
 
         @timeout(30, 3)

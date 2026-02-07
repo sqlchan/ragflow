@@ -13,6 +13,9 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+# MinerU PDF 解析器：通过 MinerU 远程 API 或服务将 PDF 转为结构化内容（文本、表格、图片、公式、代码、列表），
+# 支持多后端（pipeline、VLM 等）与多语言 OCR，输出 sections + tables（本实现 tables 为空）。
+
 import json
 import logging
 import os
@@ -41,6 +44,7 @@ if LOCK_KEY_pdfplumber not in sys.modules:
 
 
 class MinerUContentType(StrEnum):
+    """MinerU 解析结果中的内容类型。"""
     IMAGE = "image"
     TABLE = "table"
     TEXT = "text"
@@ -50,7 +54,7 @@ class MinerUContentType(StrEnum):
     DISCARDED = "discarded"
 
 
-# Mapping from language names to MinerU language codes
+# 界面语言名到 MinerU 语言代码的映射
 LANGUAGE_TO_MINERU_MAP = {
     'English': 'en',
     'Chinese': 'ch',
@@ -76,9 +80,9 @@ LANGUAGE_TO_MINERU_MAP = {
 
 
 class MinerUBackend(StrEnum):
-    """MinerU processing backend options."""
+    """MinerU 处理后端： pipeline 多模型流水线、VLM 系列（transformers/vllm/mlx 等）。"""
 
-    PIPELINE = "pipeline"  # Traditional multimodel pipeline (default)
+    PIPELINE = "pipeline"  # 传统多模型流水线（默认）
     VLM_TRANSFORMERS = "vlm-transformers"  # Vision-language model using HuggingFace Transformers
     VLM_MLX_ENGINE = "vlm-mlx-engine"  # Faster, requires Apple Silicon and macOS 13.5+
     VLM_VLLM_ENGINE = "vlm-vllm-engine"  # Local vLLM engine, requires local GPU
@@ -88,9 +92,9 @@ class MinerUBackend(StrEnum):
 
 
 class MinerULanguage(StrEnum):
-    """MinerU supported languages for OCR (pipeline backend only)."""
+    """MinerU OCR 支持语言（仅 pipeline 后端）。"""
 
-    CH = "ch"  # Chinese
+    CH = "ch"  # 中文
     CH_SERVER = "ch_server"  # Chinese (server)
     CH_LITE = "ch_lite"  # Chinese (lite)
     EN = "en"  # English
@@ -110,19 +114,19 @@ class MinerULanguage(StrEnum):
 
 
 class MinerUParseMethod(StrEnum):
-    """MinerU PDF parsing methods (pipeline backend only)."""
+    """MinerU PDF 解析方式（仅 pipeline 后端）。"""
 
-    AUTO = "auto"  # Automatically determine the method based on the file type
+    AUTO = "auto"  # 按文件类型自动选择
     TXT = "txt"  # Use text extraction method
     OCR = "ocr"  # Use OCR method for image-based PDFs
 
 
 @dataclass
 class MinerUParseOptions:
-    """Options for MinerU PDF parsing."""
+    """MinerU PDF 解析选项：后端、语言、是否公式/表格、服务器 URL 等。"""
 
     backend: MinerUBackend = MinerUBackend.PIPELINE
-    lang: Optional[MinerULanguage] = None  # language for OCR (pipeline backend only)
+    lang: Optional[MinerULanguage] = None  # OCR 语言（仅 pipeline）
     method: MinerUParseMethod = MinerUParseMethod.AUTO
     server_url: Optional[str] = None
     delete_output: bool = True
@@ -132,6 +136,8 @@ class MinerUParseOptions:
 
 
 class MinerUParser(RAGFlowPdfParser):
+    """基于 MinerU 服务的 PDF 解析器：调用远程 API 解析 PDF，读取 content_list.json 转为 sections。"""
+
     def __init__(self, mineru_path: str = "mineru", mineru_api: str = "", mineru_server_url: str = ""):
         self.mineru_api = mineru_api.rstrip("/")
         self.mineru_server_url = mineru_server_url.rstrip("/")
@@ -139,6 +145,7 @@ class MinerUParser(RAGFlowPdfParser):
         self.logger = logging.getLogger(self.__class__.__name__)
 
     def _extract_zip_no_root(self, zip_path, extract_to, root_dir):
+        """解压 zip 到 extract_to，若存在根目录则去掉根目录层级再解压。"""
         self.logger.info(f"[MinerU] Extract zip: zip_path={zip_path}, extract_to={extract_to}, root_hint={root_dir}")
         with zipfile.ZipFile(zip_path, "r") as zip_ref:
             if not root_dir:
@@ -174,6 +181,7 @@ class MinerUParser(RAGFlowPdfParser):
 
     @staticmethod
     def _is_http_endpoint_valid(url, timeout=5):
+        """检查 URL 是否可访问（HEAD 返回 2xx 或重定向）。"""
         try:
             response = requests.head(url, timeout=timeout, allow_redirects=True)
             return response.status_code in [200, 301, 302, 307, 308]
@@ -181,6 +189,7 @@ class MinerUParser(RAGFlowPdfParser):
             return False
 
     def check_installation(self, backend: str = "pipeline", server_url: Optional[str] = None) -> tuple[bool, str]:
+        """检查 MinerU API 是否配置且可访问；vlm-http-client 时需 server_url。返回 (是否可用, 原因)。"""
         reason = ""
 
         valid_backends = ["pipeline", "vlm-http-client", "vlm-transformers", "vlm-vllm-engine", "vlm-mlx-engine", "vlm-vllm-async-engine", "vlm-lmdeploy-engine"]
@@ -228,6 +237,7 @@ class MinerUParser(RAGFlowPdfParser):
     def _run_mineru_api(
         self, input_path: Path, output_dir: Path, options: MinerUParseOptions, callback: Optional[Callable] = None
     ) -> Path:
+        """调用 MinerU 解析 API 上传 PDF，接收 zip 结果并解压到 output_dir，返回解压目录路径。"""
         pdf_file_path = str(input_path)
 
         if not os.path.exists(pdf_file_path):
@@ -296,6 +306,7 @@ class MinerUParser(RAGFlowPdfParser):
         return Path(output_path)
 
     def __images__(self, fnm, zoomin: int = 1, page_from=0, page_to=600, callback=None):
+        """用 pdfplumber 将 PDF 指定页渲染为 PIL 图像列表，供 crop 等使用。"""
         self.page_from = page_from
         self.page_to = page_to
         try:
@@ -309,6 +320,7 @@ class MinerUParser(RAGFlowPdfParser):
             self.logger.exception(e)
 
     def _line_tag(self, bx):
+        """根据 MinerU 输出的 bbox 生成位置标签 @@页码\tx0\tx1\ttop\tbottom##。"""
         pn = [bx["page_idx"] + 1]
         positions = bx.get("bbox", (0, 0, 0, 0))
         x0, top, x1, bott = positions
@@ -454,8 +466,8 @@ class MinerUParser(RAGFlowPdfParser):
             poss.append(([int(p) - 1 for p in pn.split("-")], left, right, top, bottom))
         return poss
 
-    def _read_output(self, output_dir: Path, file_stem: str, method: str = "auto", backend: str = "pipeline") -> list[
-        dict[str, Any]]:
+    def _read_output(self, output_dir: Path, file_stem: str, method: str = "auto", backend: str = "pipeline") -> list[dict[str, Any]]:
+        """从解压目录查找 content_list.json（支持原始文件名与 sanitize 名），解析并补全图片路径为绝对路径。"""
         json_file = None
         subdir = None
         attempted = []
@@ -507,6 +519,7 @@ class MinerUParser(RAGFlowPdfParser):
         return data
 
     def _transfer_to_sections(self, outputs: list[dict[str, Any]], parse_method: str = None):
+        """将 MinerU content_list 每项按 type 取文本并生成带 _line_tag 的 section 元组列表。"""
         sections = []
         for output in outputs:
             match output["type"]:
@@ -538,6 +551,7 @@ class MinerUParser(RAGFlowPdfParser):
         return sections
 
     def _transfer_to_tables(self, outputs: list[dict[str, Any]]):
+        """MinerU 本实现不产出表格列表，返回空列表。"""
         return []
 
     def parse_pdf(
@@ -553,6 +567,7 @@ class MinerUParser(RAGFlowPdfParser):
             parse_method: str = "raw",
             **kwargs,
     ) -> tuple:
+        """调用 MinerU API 解析 PDF，读取 content_list，转为 (sections, tables)；支持 binary、output_dir、回调。"""
         import shutil
 
         temp_pdf = None

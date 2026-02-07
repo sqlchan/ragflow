@@ -14,6 +14,9 @@
 #  limitations under the License.
 #
 
+# RAGFlow 主 PDF 解析器：基于 pdfplumber + OCR + 版面分析 + 表格结构识别，产出带位置标签的文本块与表格/图。
+# 支持多列排版、表格/图/公式抽取、阅读顺序合并、目录过滤等；另提供 PlainParser（仅文本）与 VisionParser（整页视觉描述）。
+
 import asyncio
 import logging
 import math
@@ -49,17 +52,12 @@ if LOCK_KEY_pdfplumber not in sys.modules:
 
 
 class RAGFlowPdfParser:
+    """RAGFlow 核心 PDF 解析器：OCR、版面分析、表格检测与结构识别、文本合并与阅读顺序、表格/图抽取，输出 sections + tables。"""
+
     def __init__(self, **kwargs):
         """
-        If you have trouble downloading HuggingFace models, -_^ this might help!!
-
-        For Linux:
-        export HF_ENDPOINT=https://hf-mirror.com
-
-        For Windows:
-        Good luck
-        ^_-
-
+        初始化 OCR、版面识别器（ONNX/Ascend）、表格结构识别器与上下行合并 XGB 模型。
+        HuggingFace 下载异常时可设置：export HF_ENDPOINT=https://hf-mirror.com（Linux）。
         """
 
         self.ocr = OCR()
@@ -1180,6 +1178,7 @@ class RAGFlowPdfParser:
             self.__images__(fnm, zoomin * 3, page_from, page_to, callback)
 
     def __call__(self, fnm, need_image=True, zoomin=3, return_html=False):
+        """完整解析流程：渲染页图 → OCR → 版面识别 → 表格结构 → 文本合并 → 过滤目录 → 抽取表格/图；返回 (sections 字符串, tbls)。"""
         self.__images__(fnm, zoomin)
         self._layouts_rec(zoomin)
         self._table_transformer_job(zoomin)
@@ -1412,7 +1411,10 @@ class RAGFlowPdfParser:
 
 
 class PlainParser:
+    """纯文本 PDF 解析器：仅用 pypdf 提取每页文本按行合并，不进行 OCR/版面/表格分析；用于纯文本 PDF。"""
+
     def __call__(self, filename, from_page=0, to_page=100000, **kwargs):
+        """提取指定页范围的文本行并尝试读取大纲；返回 [(line, ""), ...], []。"""
         self.outlines = []
         lines = []
         try:
@@ -1446,6 +1448,8 @@ class PlainParser:
 
 
 class VisionParser(RAGFlowPdfParser):
+    """基于视觉大模型的 PDF 解析器：每页渲染为图后由 vision_model 生成整页描述，不跑 OCR/版面。"""
+
     def __init__(self, vision_model, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.vision_model = vision_model

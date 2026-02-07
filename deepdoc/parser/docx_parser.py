@@ -14,6 +14,8 @@
 #  limitations under the License.
 #
 
+# Word 文档（.docx）解析器：从 docx 中抽取段落与表格，支持按页范围解析、表格智能结构化。
+
 from docx import Document
 import re
 import pandas as pd
@@ -23,16 +25,20 @@ from io import BytesIO
 
 
 class RAGFlowDocxParser:
+    """RAGFlow Word(.docx) 解析器：解析段落与表格，表格按单元格类型推断表头并组合成可读文本。"""
 
     def __extract_table_content(self, tb):
+        """从 docx 的单个表格对象中提取所有行单元格文本，并调用表格内容组合逻辑。"""
         df = []
         for row in tb.rows:
             df.append([c.text for c in row.cells])
         return self.__compose_table_content(pd.DataFrame(df))
 
     def __compose_table_content(self, df):
+        """根据单元格内容类型（日期、数字、专名等）推断表头行，将表格按「表头: 值」组合成多行文本。"""
 
         def blockType(b):
+            """根据正则与分词判断单元格类型：Dt=日期, Nu=数字, Tx/Lx=短/长文本, Nr=人名等。"""
             pattern = [
                 ("^(20|19)[0-9]{2}[年/-][0-9]{1,2}[月/-][0-9]{1,2}日*$", "Dt"),
                 (r"^(20|19)[0-9]{2}年$", "Dt"),
@@ -114,26 +120,27 @@ class RAGFlowDocxParser:
         return ["\n".join(lines)]
 
     def __call__(self, fnm, from_page=0, to_page=100000000):
+        """解析 docx：遍历段落（按 lastRenderedPageBreak 计页）、提取表格，返回 (段落列表, 表格内容列表)。"""
         self.doc = Document(fnm) if isinstance(
             fnm, str) else Document(BytesIO(fnm))
-        pn = 0 # parsed page
-        secs = [] # parsed contents
+        pn = 0  # 当前解析到的逻辑页码
+        secs = []  # 解析出的段落：(文本, 样式名)
         for p in self.doc.paragraphs:
             if pn > to_page:
                 break
 
-            runs_within_single_paragraph = [] # save runs within the range of pages
+            runs_within_single_paragraph = []  # 当前页范围内的 run 文本
             for run in p.runs:
                 if pn > to_page:
                     break
                 if from_page <= pn < to_page and p.text.strip():
-                    runs_within_single_paragraph.append(run.text) # append run.text first
+                    runs_within_single_paragraph.append(run.text)
 
-                # wrap page break checker into a static method
+                # 通过 OXML 中的 lastRenderedPageBreak 判断分页
                 if 'lastRenderedPageBreak' in run._element.xml:
                     pn += 1
 
-            secs.append(("".join(runs_within_single_paragraph), p.style.name if hasattr(p.style, 'name') else '')) # then concat run.text as part of the paragraph
+            secs.append(("".join(runs_within_single_paragraph), p.style.name if hasattr(p.style, 'name') else ''))
 
         tbls = [self.__extract_table_content(tb) for tb in self.doc.tables]
         return secs, tbls

@@ -15,16 +15,21 @@
 #  limitations under the License.
 #
 
+# Markdown 解析器：提取/分离 Markdown 中的表格（含无边框表、HTML 表），剩余正文可再分块；另提供按标题/代码块/列表等元素提取的 MarkdownElementExtractor。
+
 import re
 
 from markdown import markdown
 
 
 class RAGFlowMarkdownParser:
+    """RAGFlow Markdown 解析器：分离表格与正文，支持标准/无边框/HTML 表格识别。"""
+
     def __init__(self, chunk_token_num=128):
         self.chunk_token_num = int(chunk_token_num)
 
     def extract_tables_and_remainder(self, markdown_text, separate_tables=True):
+        """从 Markdown 中提取所有表格到列表，正文中可保留或移除表格（separate_tables）；返回 (剩余正文, 表格列表)。"""
         tables = []
         working_text = markdown_text
 
@@ -123,6 +128,8 @@ class RAGFlowMarkdownParser:
 
 
 class MarkdownElementExtractor:
+    """从 Markdown 中按结构提取元素：标题、代码块、列表、引用、正文块；支持自定义分隔符。"""
+
     def __init__(self, markdown_content):
         self.markdown_content = markdown_content
         self.lines = markdown_content.split("\n")
@@ -133,7 +140,7 @@ class MarkdownElementExtractor:
         return "|".join(re.escape(t) for t in toks if t)
 
     def extract_elements(self, delimiter=None, include_meta=False):
-        """Extract individual elements (headers, code blocks, lists, etc.)"""
+        """提取独立元素（标题、代码块、列表、引用、正文）；delimiter 不为空时按正则切分；include_meta 时返回含 start_line/end_line。"""
         sections = []
 
         i = 0
@@ -208,6 +215,7 @@ class MarkdownElementExtractor:
         return sections
 
     def _extract_header(self, start_pos):
+        """提取单行标题元素。"""
         return {
             "type": "header",
             "content": self.lines[start_pos],
@@ -216,10 +224,11 @@ class MarkdownElementExtractor:
         }
 
     def _extract_code_block(self, start_pos):
+        """从 ``` 开始提取到下一个 ``` 的代码块。"""
         end_pos = start_pos
         content_lines = [self.lines[start_pos]]
 
-        # Find the end of the code block
+        # 找到代码块结束的 ```
         for i in range(start_pos + 1, len(self.lines)):
             content_lines.append(self.lines[i])
             end_pos = i
@@ -234,13 +243,14 @@ class MarkdownElementExtractor:
         }
 
     def _extract_list_block(self, start_pos):
+        """提取连续列表项（无序 - * + 或有序 1. ）及缩进续行。"""
         end_pos = start_pos
         content_lines = []
 
         i = start_pos
         while i < len(self.lines):
             line = self.lines[i]
-            # check if this line is a list item or continuation of a list
+            # 判断是否为列表项或列表续行
             if (
                 re.match(r"^\s*[-*+]\s+.*$", line)
                 or re.match(r"^\s*\d+\.\s+.*$", line)
@@ -263,6 +273,7 @@ class MarkdownElementExtractor:
         }
 
     def _extract_blockquote(self, start_pos):
+        """提取以 > 开头的引用块。"""
         end_pos = start_pos
         content_lines = []
 
@@ -284,7 +295,7 @@ class MarkdownElementExtractor:
         }
 
     def _extract_text_block(self, start_pos):
-        """Extract a text block (paragraphs, inline elements) until next block element"""
+        """提取正文块（段落与行内元素），直到遇到下一个块级元素（标题、代码块、列表、引用）。"""
         end_pos = start_pos
         content_lines = [self.lines[start_pos]]
 

@@ -13,6 +13,9 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+# 腾讯云文档解析（TCADP）解析器：通过腾讯云 LKEAP 文档重构 API 解析 PDF，支持 Base64/URL 上传、
+# 流式返回与结果 zip 下载，将解析结果转为 RAGFlow 的 sections 与 tables 格式。
+
 import base64
 import json
 import logging
@@ -41,7 +44,7 @@ from deepdoc.parser.pdf_parser import RAGFlowPdfParser
 
 
 class TencentCloudAPIClient:
-    """Tencent Cloud API client using official SDK"""
+    """腾讯云文档解析 API 客户端：封装 ReconstructDocumentSSE 与结果文件下载。"""
 
     def __init__(self, secret_id, secret_key, region):
         self.secret_id = secret_id
@@ -64,7 +67,7 @@ class TencentCloudAPIClient:
         self.client = lkeap_client.LkeapClient(self.cred, region, self.clientProfile)
 
     def reconstruct_document_sse(self, file_type, file_url=None, file_base64=None, file_start_page=1, file_end_page=1000, config=None):
-        """Call document parsing API using official SDK"""
+        """调用腾讯云文档解析 API（支持流式 SSE）；需提供 file_url 或 file_base64，返回解析结果 dict（含下载链接等）。"""
         try:
             # Instantiate a request object, each interface corresponds to a request object
             req = models.ReconstructDocumentSSERequest()
@@ -162,7 +165,7 @@ class TencentCloudAPIClient:
             return None
 
     def download_result_file(self, download_url, output_dir):
-        """Download parsing result file"""
+        """根据解析结果中的下载链接将 zip 结果下载到 output_dir，返回本地文件路径。"""
         if not download_url:
             logging.warning("[TCADP] No downloadable result file")
             return None
@@ -192,17 +195,16 @@ class TencentCloudAPIClient:
 
 
 class TCADPParser(RAGFlowPdfParser):
-    def __init__(self, secret_id: str = None, secret_key: str = None, region: str = "ap-guangzhou", 
+    """基于腾讯云文档解析（TCADP）的 PDF 解析器：上传 PDF → 调用 API → 下载 zip → 解析 JSON/MD 转为 sections 与 tables。"""
+
+    def __init__(self, secret_id: str = None, secret_key: str = None, region: str = "ap-guangzhou",
                  table_result_type: str = None, markdown_image_response_type: str = None):
         super().__init__()
-        
-        # First initialize logger
+
         self.logger = logging.getLogger(self.__class__.__name__)
-        
-        # Log received parameters
         self.logger.info(f"[TCADP] Initializing with parameters - table_result_type: {table_result_type}, markdown_image_response_type: {markdown_image_response_type}")
-        
-        # Priority: read configuration from RAGFlow configuration system (service_conf.yaml)
+
+        # 优先从 service_conf.yaml 的 tcadp_config 读取密钥与区域
         try:
             tcadp_parser = get_base_config("tcadp_config", {})
             if isinstance(tcadp_parser, dict) and tcadp_parser:
@@ -238,7 +240,7 @@ class TCADPParser(RAGFlowPdfParser):
             raise ValueError("[TCADP] Please set Tencent Cloud API keys, configure tcadp_config in service_conf.yaml")
 
     def check_installation(self) -> bool:
-        """Check if Tencent Cloud API configuration is correct"""
+        """检查腾讯云 API 配置是否完整并能否成功创建客户端。"""
         try:
             # Check necessary configuration parameters
             if not self.secret_id or not self.secret_key:
@@ -254,7 +256,7 @@ class TCADPParser(RAGFlowPdfParser):
             return False
 
     def _file_to_base64(self, file_path: str, binary: bytes = None) -> str:
-        """Convert file to Base64 format"""
+        """将文件或二进制内容转为 Base64 字符串。"""
         
         if binary:
             # If binary data is directly available, convert directly
@@ -266,7 +268,7 @@ class TCADPParser(RAGFlowPdfParser):
                 return base64.b64encode(file_data).decode('utf-8')
 
     def _extract_content_from_zip(self, zip_path: str) -> list[dict[str, Any]]:
-        """Extract parsing results from downloaded ZIP file"""
+        """从下载的 zip 中读取所有 JSON 与 MD 文件，解析为内容项列表（type、content、table_data 等）。"""
         results = []
 
         try:
@@ -295,7 +297,7 @@ class TCADPParser(RAGFlowPdfParser):
         return results
 
     def _parse_content_to_sections(self, content_data: list[dict[str, Any]]) -> list[tuple[str, str]]:
-        """Convert parsing results to sections format"""
+        """将内容项列表转为 (section 文本, 位置标签) 列表；表格/图片/公式做简单文本化。"""
         sections = []
 
         for item in content_data:
@@ -335,7 +337,7 @@ class TCADPParser(RAGFlowPdfParser):
         return sections
 
     def _parse_content_to_tables(self, content_data: list[dict[str, Any]]) -> list:
-        """Convert parsing results to tables format"""
+        """从内容项中筛出 type=table 的项，将 table_data.rows 转为 HTML 表格字符串列表。"""
         tables = []
 
         for item in content_data:
@@ -370,7 +372,7 @@ class TCADPParser(RAGFlowPdfParser):
         delete_output: Optional[bool] = True,
         max_retries: Optional[int] = 1,
     ) -> tuple:
-        """Parse PDF document"""
+        """解析 PDF：binary 时写临时文件 → Base64 → 调用腾讯云 API → 下载 zip → 解析为 sections 与 tables。"""
 
         temp_file = None
         created_tmp_dir = False

@@ -14,6 +14,8 @@
 #  limitations under the License.
 #
 
+# 纯文本解析器：按分隔符（换行、句号、问号等）切分文本，并按 token 数控制块大小，输出 [[chunk, ""], ...]。
+
 import re
 
 from deepdoc.parser.utils import get_text
@@ -21,19 +23,25 @@ from common.token_utils import num_tokens_from_string
 
 
 class RAGFlowTxtParser:
+    """RAGFlow 纯文本解析器：支持文件路径或二进制，按可配置分隔符与 chunk_token_num 分块。"""
+
     def __call__(self, fnm, binary=None, chunk_token_num=128, delimiter="\n!?;。；！？"):
+        """读取文本后调用 parser_txt，返回 [[块文本, ""], ...]。"""
         txt = get_text(fnm, binary)
         return self.parser_txt(txt, chunk_token_num, delimiter)
 
     @classmethod
     def parser_txt(cls, txt, chunk_token_num=128, delimiter="\n!?;。；！？"):
+        """按 delimiter 切分文本（支持反引号转义），在不超过 chunk_token_num 的前提下合并为块列表。"""
         if not isinstance(txt, str):
             raise TypeError("txt type should be str!")
         cks = [""]
         tk_nums = [0]
+        # 解析 delimiter 中的 \n 等转义
         delimiter = delimiter.encode('utf-8').decode('unicode_escape').encode('latin1').decode('utf-8')
 
         def add_chunk(t):
+            """将片段 t 加入当前块或新块，依据当前块 token 数是否超过 chunk_token_num。"""
             nonlocal cks, tk_nums, delimiter
             tnum = num_tokens_from_string(t)
             if tk_nums[-1] > chunk_token_num:

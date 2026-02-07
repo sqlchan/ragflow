@@ -15,17 +15,23 @@
 #  limitations under the License.
 #
 
+# HTML 解析器：用 BeautifulSoup 解析 HTML，去除 style/script、按块标签递归提取文本与表格，再按 token 数分块。
+
 from rag.nlp import find_codec, rag_tokenizer
 import uuid
 import chardet
 from bs4 import BeautifulSoup, NavigableString, Tag, Comment
 import html
 
+
 def get_encoding(file):
+    """用 chardet 检测文件编码。"""
     with open(file,'rb') as f:
         tmp = chardet.detect(f.read())
         return tmp['encoding']
 
+
+# 块级标签与标题标签（用于生成 Markdown 标题前缀）
 BLOCK_TAGS = [
     "h1", "h2", "h3", "h4", "h5", "h6",
     "p", "div", "article", "section", "aside",
@@ -37,7 +43,10 @@ TITLE_TAGS = {"h1": "#", "h2": "##", "h3": "###", "h4": "#####", "h5": "#####", 
 
 
 class RAGFlowHtmlParser:
+    """RAGFlow HTML 解析器：解析 HTML 为块文本与表格，按 chunk_token_num 分块，表格可再按 token 拆分。"""
+
     def __call__(self, fnm, binary=None, chunk_token_num=512):
+        """从文件或二进制读取 HTML，解析后返回分块后的文本列表（含表格块）。"""
         if binary:
             encoding = find_codec(binary)
             txt = binary.decode(encoding, errors="ignore")
@@ -48,12 +57,13 @@ class RAGFlowHtmlParser:
 
     @classmethod
     def parser_txt(cls, txt, chunk_token_num):
+        """解析 HTML 字符串：去 style/script、内联 style 与注释，递归提取块与表格，再合并分块。"""
         if not isinstance(txt, str):
             raise TypeError("txt type should be string!")
 
         temp_sections = []
         soup = BeautifulSoup(txt, "html5lib")
-        # delete <style> tag
+        # 移除 style、script 标签
         for style_tag in soup.find_all(["style", "script"]):
             style_tag.decompose()
         # delete <script> tag in <div>
@@ -77,6 +87,7 @@ class RAGFlowHtmlParser:
 
     @classmethod
     def split_table(cls, html_table, chunk_token_num=512):
+        """将单个 HTML 表格按行 token 数切分为多个子表格字符串列表。"""
         soup = BeautifulSoup(html_table, "html.parser")
         rows = soup.find_all("tr")
         tables = []
@@ -105,6 +116,7 @@ class RAGFlowHtmlParser:
 
     @classmethod
     def read_text_recursively(cls, element, parser_result, chunk_token_num=512, parent_name=None, block_id=None):
+        """递归遍历 DOM：文本节点入 result，table 单独作为块，块级标签分配 block_id 以合并。"""
         if isinstance(element, NavigableString):
             content = element.strip()
 
@@ -148,6 +160,7 @@ class RAGFlowHtmlParser:
 
     @classmethod
     def merge_block_text(cls, parser_result):
+        """按 block_id 合并同一块内的内容，标题加 Markdown 前缀；表格单独收集。"""
         block_content = []
         current_content = ""
         table_info_list = []
@@ -178,6 +191,7 @@ class RAGFlowHtmlParser:
 
     @classmethod
     def chunk_block(cls, block_txt_list, chunk_token_num=512):
+        """将块文本列表按 token 数切分，超长块内再按 token 滑动切分。"""
         chunks = []
         current_block = ""
         current_token_count = 0

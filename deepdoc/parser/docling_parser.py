@@ -13,6 +13,9 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+# Docling PDF 解析器：基于 docling 库将 PDF 转为结构化文档（文本、公式、表格、图片），
+# 输出 sections 与 tables；支持位置标签与按 bbox 裁剪图片。
+
 from __future__ import annotations
 
 import logging
@@ -30,16 +33,17 @@ from PIL import Image
 try:
     from docling.document_converter import DocumentConverter
 except Exception:
-    DocumentConverter = None  
+    DocumentConverter = None
 
 try:
     from deepdoc.parser.pdf_parser import RAGFlowPdfParser
 except Exception:
-    class RAGFlowPdfParser:  
+    class RAGFlowPdfParser:
         pass
 
 
 class DoclingContentType(str, Enum):
+    """Docling 解析出的内容类型。"""
     IMAGE = "image"
     TABLE = "table"
     TEXT = "text"
@@ -48,7 +52,8 @@ class DoclingContentType(str, Enum):
 
 @dataclass
 class _BBox:
-    page_no: int  
+    """页面内边界框：页码与左上、右下坐标。"""
+    page_no: int
     x0: float
     y0: float
     x1: float
@@ -56,15 +61,17 @@ class _BBox:
 
 
 class DoclingParser(RAGFlowPdfParser):
+    """基于 Docling 的 PDF 解析器：转换 PDF 为文本/公式/表格/图片，生成带位置标签的 sections 与 tables。"""
+
     def __init__(self):
         self.logger = logging.getLogger(self.__class__.__name__)
         self.page_images: list[Image.Image] = []
         self.page_from = 0
         self.page_to = 10_000
         self.outlines = []
-   
-        
+
     def check_installation(self) -> bool:
+        """检查 docling 是否可用（可成功实例化 DocumentConverter）。"""
         if DocumentConverter is None:
             self.logger.warning("[Docling] 'docling' is not importable, please: pip install docling")
             return False
@@ -76,6 +83,7 @@ class DoclingParser(RAGFlowPdfParser):
             return False
 
     def __images__(self, fnm, zoomin: int = 1, page_from=0, page_to=600, callback=None):
+        """用 pdfplumber 将指定页范围渲染为 PIL 图像列表，供后续 crop 使用。"""
         self.page_from = page_from
         self.page_to = page_to
         bytes_io = None
@@ -94,7 +102,8 @@ class DoclingParser(RAGFlowPdfParser):
             if bytes_io:
                 bytes_io.close()
 
-    def _make_line_tag(self,bbox: _BBox) -> str:
+    def _make_line_tag(self, bbox: _BBox) -> str:
+        """根据 bbox 生成位置标签字符串 @@页码\tx0\tx1\ttop\tbottom##（坐标系已转为左上角原点）。"""
         if bbox is None:
             return ""
         x0,x1, top, bott = bbox.x0, bbox.x1, bbox.y0, bbox.y1
@@ -107,6 +116,7 @@ class DoclingParser(RAGFlowPdfParser):
 
     @staticmethod
     def extract_positions(txt: str) -> list[tuple[list[int], float, float, float, float]]:
+        """从文本中解析所有 @@页码\tx0\tx1\ttop\tbottom## 位置标签，返回 (页码列表, x0, x1, top, bottom) 列表。"""
         poss = []
         for tag in re.findall(r"@@[0-9-]+\t[0-9.\t]+##", txt):
             pn, left, right, top, bottom = tag.strip("#").strip("@").split("\t")
@@ -115,6 +125,7 @@ class DoclingParser(RAGFlowPdfParser):
         return poss
 
     def crop(self, text: str, ZM: int = 1, need_position: bool = False):
+        """根据文本中的位置标签从 page_images 裁剪区域并纵向拼接为一张图；首尾段半透明。need_position 时同时返回位置列表。"""
         imgs = []
         poss = self.extract_positions(text)
         if not poss:
@@ -167,6 +178,7 @@ class DoclingParser(RAGFlowPdfParser):
         return (pic, positions) if need_position else pic
 
     def _iter_doc_items(self, doc) -> Iterable[tuple[str, Any, Optional[_BBox]]]:
+        """遍历 docling 文档的文本与公式块，产出 (类型, 内容, bbox)。"""
         for t in getattr(doc, "texts", []):
             parent=getattr(t, "parent", "")
             ref=getattr(parent,"cref","")
@@ -195,6 +207,7 @@ class DoclingParser(RAGFlowPdfParser):
                 yield (DoclingContentType.EQUATION.value, text, bbox)
 
     def _transfer_to_sections(self, doc, parse_method: str) -> list[tuple[str, str]]:
+        """将 _iter_doc_items 产出的文本/公式转为 (section, tag) 或 (section+tag, type) 等格式，依 parse_method。"""
         sections: list[tuple[str, str]] = []
         for typ, payload, bbox in self._iter_doc_items(doc):
             if typ == DoclingContentType.TEXT.value:
@@ -216,6 +229,7 @@ class DoclingParser(RAGFlowPdfParser):
         return sections
 
     def cropout_docling_table(self, page_no: int, bbox: tuple[float, float, float, float], zoomin: int = 1):
+        """从指定页按 bbox 裁剪出一块图像（docling 坐标系），返回 (PIL Image, 位置列表)。"""
         if not getattr(self, "page_images", None):
             return None, ""
 
@@ -244,6 +258,7 @@ class DoclingParser(RAGFlowPdfParser):
         return crop, [pos]
 
     def _transfer_to_tables(self, doc):
+        """将 docling 的 tables 与 pictures 转为 ((img, html或caption), positions) 列表。"""
         tables = []
         for tab in getattr(doc, "tables", []):
             img = None
@@ -291,13 +306,13 @@ class DoclingParser(RAGFlowPdfParser):
         binary: BytesIO | bytes | None = None,
         callback: Optional[Callable] = None,
         *,
-        output_dir: Optional[str] = None, 
-        lang: Optional[str] = None,        
-        method: str = "auto",             
+        output_dir: Optional[str] = None,
+        lang: Optional[str] = None,
+        method: str = "auto",
         delete_output: bool = True,
-        parse_method: str = "raw"     
+        parse_method: str = "raw"
     ):
-
+        """使用 Docling 解析 PDF：先渲染页图，再转换文档得到 sections 与 tables；binary 时写临时文件。返回 (sections, tables)。"""
         if not self.check_installation():
             raise RuntimeError("Docling not available, please install `docling`")
 
