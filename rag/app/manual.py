@@ -13,6 +13,10 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+# 手册/说明书解析模块（问答式结构）
+# 功能：支持 PDF、Docx。针对“问题-答案”结构：PDF 通过 Q&A 列表符号识别问答对并保留图文位置；
+# Docx 按标题层级识别问题与答案，每对 (问题, 答案, 图) 为一条；支持表格与图片上下文。
+#
 
 import logging
 import copy
@@ -32,6 +36,8 @@ from common.parser_config_utils import normalize_layout_recognizer
 
 
 class Pdf(PdfParser):
+    """手册类 PDF：OCR + 版面 + 表格 + 图文提取，输出带 layout 的 (text, layoutno, position)。"""
+
     def __init__(self):
         self.model_speciess = ParserType.MANUAL.value
         super().__init__()
@@ -76,6 +82,8 @@ class Pdf(PdfParser):
 
 
 class Docx(DocxParser):
+    """手册 Docx：按标题识别问题/答案段落，合并同答案下的图片，输出 (问题+答案, 图) 列表及表格。"""
+
     def __init__(self):
         pass
 
@@ -185,7 +193,8 @@ class Docx(DocxParser):
 def chunk(filename, binary=None, from_page=0, to_page=100000,
           lang="Chinese", callback=None, **kwargs):
     """
-        Only pdf is supported.
+    手册分块入口。支持 PDF、Docx。PDF 按节/标题与 token 数分块并带位置信息；
+    Docx 按问答对 + 图片 tokenize，可选附加表格/图片上下文。
     """
     parser_config = kwargs.get(
         "parser_config", {

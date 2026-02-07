@@ -13,6 +13,10 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+# 标签文档解析模块（tag）
+# 功能：支持 Excel、txt、csv。两列分别为“内容”与“标签”（逗号分隔），每行一条 doc，
+# 标签写入 tag_kwd。另提供 label_question：根据问题从指定 tag 知识库中检索相关标签，用于检索增强。
+#
 import json
 import re
 import csv
@@ -25,6 +29,7 @@ from common import settings
 
 
 def beAdoc(d, q, a, eng, row_num=-1):
+    """将一行（内容, 标签）转为 doc：content_with_weight、content_ltks、tag_kwd。"""
     d["content_with_weight"] = q
     d["content_ltks"] = rag_tokenizer.tokenize(q)
     d["content_sm_ltks"] = rag_tokenizer.fine_grained_tokenize(d["content_ltks"])
@@ -36,15 +41,8 @@ def beAdoc(d, q, a, eng, row_num=-1):
 
 def chunk(filename, binary=None, lang="Chinese", callback=None, **kwargs):
     """
-        Excel and csv(txt) format files are supported.
-        If the file is in Excel format, there should be 2 column content and tags without header.
-        And content column is ahead of tags column.
-        And it's O.K if it has multiple sheets as long as the columns are rightly composed.
-
-        If it's in csv format, it should be UTF-8 encoded. Use TAB as delimiter to separate content and tags.
-
-        All the deformed lines will be ignored.
-        Every pair will be treated as a chunk.
+    标签分块。支持 Excel、txt、csv。两列：内容、标签（逗号分隔），无表头；
+    每行一条 chunk，标签写入 tag_kwd。
     """
     eng = lang.lower() == "english"
     res = []
@@ -123,6 +121,7 @@ def chunk(filename, binary=None, lang="Chinese", callback=None, **kwargs):
 
 
 def label_question(question, kbs):
+    """根据用户问题从配置的 tag 知识库中检索相关标签，用于检索增强或分类。"""
     from api.db.services.knowledgebase_service import KnowledgebaseService
     from graphrag.utils import get_tags_from_cache, set_tags_to_cache
     tags = None

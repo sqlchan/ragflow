@@ -13,6 +13,10 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+# 表格/结构化数据解析模块（table）
+# 功能：支持 xlsx、txt、csv。首行为表头，每行一条 doc；自动推断列类型（int/float/datetime/bool/text），
+# 列名映射为拼音+类型后缀字段；Excel 内图片可经视觉模型描述后写入对应单元格；支持多级表头与合并单元格。
+#
 
 import copy
 import csv
@@ -36,6 +40,8 @@ from deepdoc.parser import ExcelParser
 
 
 class Excel(ExcelParser):
+    """表格 Excel：解析表头（含多级、合并单元格）、行数据与内嵌图片描述，返回 DataFrame 列表与图片表。"""
+
     def __call__(self, fnm, binary=None, from_page=0, to_page=10000000000, callback=None, **kwargs):
         if not binary:
             wb = Excel._load_excel_to_workbook(fnm)
@@ -359,17 +365,8 @@ def column_data_type(arr):
 
 def chunk(filename, binary=None, from_page=0, to_page=10000000000, lang="Chinese", callback=None, **kwargs):
     """
-    Excel and csv(txt) format files are supported.
-    For csv or txt file, the delimiter between columns is TAB.
-    The first line must be column headers.
-    Column headers must be meaningful terms inorder to make our NLP model understanding.
-    It's good to enumerate some synonyms using slash '/' to separate, and even better to
-    enumerate values using brackets like 'gender/sex(male, female)'.
-    Here are some examples for headers:
-        1. supplier/vendor\tcolor(yellow, red, brown)\tgender/sex(male, female)\tsize(M,L,XL,XXL)
-        2. 姓名/名字\t电话/手机/微信\t最高学历（高中，职高，硕士，本科，博士，初中，中技，中专，专科，专升本，MPA，MBA，EMBA）
-
-    Every row in table will be treated as a chunk.
+    表格分块。支持 xlsx、txt、csv。首行为表头（txt/csv 列分隔为 TAB）；每行一条 doc，
+    列名可带同义词/枚举（如 姓名/名字、性别(male,female)）。每行作为独立 chunk 写入知识库。
     """
     tbls = []
     is_english = lang.lower() == "english"

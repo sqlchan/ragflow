@@ -13,6 +13,10 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+# 单文件单块解析模块（one）
+# 功能：将整份文档解析为一段连续文本，保持原有顺序，最终只产生一个 chunk（一条 doc）。
+# 支持 docx、pdf、xlsx、txt、md、html、doc，适用于“整文档检索”场景。
+#
 
 import logging
 from io import BytesIO
@@ -28,6 +32,8 @@ from common.parser_config_utils import normalize_layout_recognizer
 
 
 class Pdf(PdfParser):
+    """单块 PDF 解析：OCR + 版面 + 表格，按位置排序后整文档作为一节。"""
+
     def __call__(self, filename, binary=None, from_page=0,
                  to_page=100000, zoomin=3, callback=None):
         from timeit import default_timer as timer
@@ -66,8 +72,8 @@ class Pdf(PdfParser):
 def chunk(filename, binary=None, from_page=0, to_page=100000,
           lang="Chinese", callback=None, **kwargs):
     """
-        Supported file formats are docx, pdf, excel, txt.
-        One file forms a chunk which maintains original text order.
+    单文件单块：支持 docx、pdf、xlsx、txt、md、html、doc。整文档解析后合并为一段文本，
+    tokenize 成一条 doc 返回，保持原文顺序。
     """
     parser_config = kwargs.get(
         "parser_config", {

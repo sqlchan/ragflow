@@ -13,6 +13,10 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+# 书籍/长文档解析模块
+# 功能：支持 docx、pdf、txt、html、doc。对 PDF 进行 OCR、版面分析、表格识别与图文合并，
+# 按层级/列表/分隔符进行分块，并可附加表格与图片上下文，适用于书籍、手册等长文档。
+#
 
 import logging
 import re
@@ -32,11 +36,14 @@ from PIL import Image
 
 
 class Pdf(PdfParser):
+    """书籍类 PDF 解析器：OCR → 版面分析 → 表格识别 → 文本合并与分块。"""
+
     def __call__(self, filename, binary=None, from_page=0,
                  to_page=100000, zoomin=3, callback=None):
         from timeit import default_timer as timer
         start = timer()
         callback(msg="OCR started")
+        # 生成页面图像
         self.__images__(
             filename if not binary else binary,
             zoomin,
@@ -69,9 +76,9 @@ class Pdf(PdfParser):
 def chunk(filename, binary=None, from_page=0, to_page=100000,
           lang="Chinese", callback=None, **kwargs):
     """
-        Supported file formats are docx, pdf, txt.
-        Since a book is long and not all the parts are useful, if it's a PDF,
-        please set up the page ranges for every book in order eliminate negative effects and save elapsed computing time.
+    书籍/长文档分块入口。支持格式：docx、pdf、txt、html、doc。
+    PDF 建议指定 from_page/to_page 以节省计算并减少无关内容。
+    分块策略：层级合并或按分隔符朴素合并，并可附加表格/图片上下文。
     """
     parser_config = kwargs.get(
         "parser_config", {
@@ -83,6 +90,7 @@ def chunk(filename, binary=None, from_page=0, to_page=100000,
     doc["title_sm_tks"] = rag_tokenizer.fine_grained_tokenize(doc["title_tks"])
     pdf_parser = None
     sections, tbls = [], []
+    # 按扩展名选择解析器并解析
     if re.search(r"\.docx$", filename, re.IGNORECASE):
         callback(0.1, "Start to parse.")
         doc_parser = naive.Docx()
@@ -168,10 +176,12 @@ def chunk(filename, binary=None, from_page=0, to_page=100000,
         raise NotImplementedError(
             "file type not supported yet(doc, docx, pdf, txt supported)")
 
+    # 将冒号后内容视为标题、检测列表符号类型，再按层级或朴素策略合并为块
     make_colon_as_title(sections)
     bull = bullets_category(
         [t for t in random_choices([t for t, _ in sections], k=100)])
     if bull >= 0:
+        # 有列表符号则按层级合并
         chunks = ["\n".join(ck)
                   for ck in hierarchical_merge(bull, sections, 5)]
     else:

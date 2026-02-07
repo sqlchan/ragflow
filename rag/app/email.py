@@ -13,6 +13,10 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+# 邮件文档解析模块
+# 功能：仅支持 .eml。解析邮件头、正文（text/plain、text/html）与附件，
+# 正文按分隔符朴素分块；附件递归调用 naive.chunk 解析，最终合并返回。
+#
 
 import logging
 from email import policy
@@ -35,9 +39,9 @@ def chunk(
         **kwargs,
 ):
     """
-    Only eml is supported
+    解析 .eml 邮件：提取头与正文，按分隔符分块；附件逐个用 naive.chunk 解析后合并到结果。
     """
-    eng = lang.lower() == "english"  # is_english(cks)
+    eng = lang.lower() == "english"
     parser_config = kwargs.get(
         "parser_config",
         {"chunk_token_num": 512, "delimiter": "\n!?。；！？", "layout_recognize": "DeepDOC"},
@@ -58,11 +62,11 @@ def chunk(
             msg = BytesParser(policy=policy.default).parse(buffer)
 
     text_txt, html_txt = [], []
-    # get the email header info
+    # 收集邮件头信息
     for header, value in msg.items():
         text_txt.append(f"{header}: {value}")
 
-    #  get the email main info
+    # 递归收集正文：text/plain 与 text/html
     def _add_content(msg, content_type):
         def _decode_payload(payload, charset, target_list):
             try:
@@ -106,7 +110,7 @@ def chunk(
 
     main_res.extend(tokenize_chunks(chunks, doc, eng, None))
     logging.debug("naive_merge({}): {}".format(filename, timer() - st))
-    # get the attachment info
+    # 解析附件：每个附件用 naive.chunk 处理并合并
     for part in msg.iter_attachments():
         content_disposition = part.get("Content-Disposition")
         if content_disposition:

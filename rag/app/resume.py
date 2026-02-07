@@ -13,6 +13,10 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+# 简历解析模块
+# 功能：支持 pdf、doc、docx、txt。通过远程简历解析服务提取结构化字段（姓名、学历、经历等），
+# 映射为知识库字段并生成一条 doc，同时更新知识库的 field_map 配置。
+#
 
 import logging
 import base64
@@ -33,8 +37,8 @@ forbidden_select_fields4resume = [
 
 
 def remote_call(filename, binary):
+    """调用远程简历解析服务，返回结构化简历数据（经 refactor、step_one、step_two 处理）。"""
     q = {
-        "header": {
             "uid": 1,
             "user": "kevinhu",
             "log_id": filename
@@ -75,8 +79,8 @@ def remote_call(filename, binary):
 
 def chunk(filename, binary=None, callback=None, **kwargs):
     """
-    The supported file formats are pdf, docx and txt.
-    To maximize the effectiveness, parse the resume correctly, please concat us: https://github.com/infiniflow/ragflow
+    简历分块。支持 pdf、doc、docx、txt。依赖远程解析服务，解析结果为一条结构化 doc，
+    并更新知识库的 field_map。正确解析需配置简历解析服务。
     """
     if not re.search(r"\.(pdf|doc|docx|txt)$", filename, flags=re.IGNORECASE):
         raise NotImplementedError("file type not supported yet(pdf supported)")

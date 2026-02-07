@@ -13,6 +13,10 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+# 问答对解析模块（QA）
+# 功能：支持 Excel、txt、csv、pdf、md、docx。从表格/段落/标题中识别“问题-答案”对，
+# 每对作为一条 doc，带 content_with_weight、content_ltks 等字段，便于问答检索与匹配。
+#
 
 import logging
 import re
@@ -34,6 +38,8 @@ from common.float_utils import get_float
 
 
 class Excel(ExcelParser):
+    """问答 Excel：两列（问题、答案），无表头，多 sheet 可；每行一对 Q&A。"""
+
     def __call__(self, fnm, binary=None, callback=None):
         if not binary:
             wb = load_workbook(fnm)
@@ -318,15 +324,8 @@ def mdQuestionLevel(s):
 
 def chunk(filename, binary=None, from_page=0, to_page=100000, lang="Chinese", callback=None, **kwargs):
     """
-        Excel and csv(txt) format files are supported.
-        If the file is in Excel format, there should be 2 column question and answer without header.
-        And question column is ahead of answer column.
-        And it's O.K if it has multiple sheets as long as the columns are rightly composed.
-
-        If it's in csv format, it should be UTF-8 encoded. Use TAB as delimiter to separate question and answer.
-
-        All the deformed lines will be ignored.
-        Every pair of Q&A will be treated as a chunk.
+    问答对分块。支持 Excel、txt、csv、pdf、md、docx。Excel/txt/csv 为两列（问题、答案）；
+    pdf/docx 按列表或标题识别问答对；md 按标题层级。每对 Q&A 为一条 chunk。
     """
     eng = lang.lower() == "english"
     res = []

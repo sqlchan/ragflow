@@ -13,6 +13,10 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+# 演示文稿解析模块（PPT/PDF 按页）
+# 功能：支持 pptx、pdf。每页作为单独一个 chunk，PPT 使用 Aspose 提取文本与缩略图，
+# PDF 使用版面解析后按页重组文本并附带页面图，便于按页检索与展示。
+#
 
 import copy
 import re
@@ -30,6 +34,8 @@ from rag.nlp import tokenize, is_english
 
 
 class Ppt(PptParser):
+    """PPT 解析：提取每页文本与缩略图，返回 (文本, 图片) 列表。"""
+
     def __call__(self, fnm, from_page, to_page, callback=None):
         txts = super().__call__(fnm, from_page, to_page)
 
@@ -58,6 +64,8 @@ class Ppt(PptParser):
 
 
 class Pdf(PdfParser):
+    """按页解析的 PDF：OCR + 版面 + 表格，按页重组文本与页面图，每页一个 (文本, 图)。"""
+
     def __init__(self):
         super().__init__()
 
@@ -166,9 +174,8 @@ class PlainPdf(PlainParser):
 def chunk(filename, binary=None, from_page=0, to_page=100000,
           lang="Chinese", callback=None, parser_config=None, **kwargs):
     """
-    The supported file formats are pdf, pptx.
-    Every page will be treated as a chunk. And the thumbnail of every page will be stored.
-    PPT file will be parsed by using this method automatically, setting-up for every PPT file is not necessary.
+    演示文稿分块。支持 pdf、pptx。每页作为一个 chunk，并保存该页缩略图；
+    PPT 会自动按此方式解析，无需额外配置。
     """
     if parser_config is None:
         parser_config = {}

@@ -13,6 +13,10 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+# 法律/法规文档解析模块
+# 功能：支持 docx、pdf、txt、html、doc。针对法条类结构优化：Docx 按标题层级建树并 tree_merge，
+# PDF 使用 Laws 专用版面类型，不做表格拆分；去除目录后按层级分块，便于条款检索。
+#
 
 import logging
 import re
@@ -30,6 +34,8 @@ from common.parser_config_utils import normalize_layout_recognizer
 
 
 class Docx(DocxParser):
+    """法律文档 Docx 解析：按段落标题层级建树，用于 tree_merge 分块。"""
+
     def __init__(self):
         pass
 
@@ -97,6 +103,8 @@ class Docx(DocxParser):
 
 
 class Pdf(PdfParser):
+    """法律类 PDF 解析器：仅 OCR + 版面 + 垂直合并，不做表格拆分，适合法条版式。"""
+
     def __init__(self):
         self.model_speciess = ParserType.LAWS.value
         super().__init__()
@@ -130,7 +138,8 @@ class Pdf(PdfParser):
 def chunk(filename, binary=None, from_page=0, to_page=100000,
           lang="Chinese", callback=None, **kwargs):
     """
-        Supported file formats are docx, pdf, txt.
+    法律文档分块。支持 docx、pdf、txt、html、doc。Docx 按标题层级树合并；PDF 用 Laws 解析器，
+    去除目录后按标题层级分块（tree_merge）。
     """
     parser_config = kwargs.get(
         "parser_config", {

@@ -13,6 +13,11 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+# 通用/朴素解析模块（naive）
+# 功能：提供多种 PDF 解析后端（DeepDOC、MinerU、Docling、TCADP、PlainText），以及 Docx/Markdown/Excel/
+# HTML/JSON/TXT 等解析与分块。支持嵌入文件、超链接抓取、子分隔符、表格与图片上下文等，
+# 是默认的“通用文档”解析入口。
+#
 
 import logging
 import re
@@ -45,6 +50,7 @@ from rag.nlp import concat_img, find_codec, naive_merge, naive_merge_with_images
 
 def by_deepdoc(filename, binary=None, from_page=0, to_page=100000, lang="Chinese", callback=None, pdf_cls=None,
                **kwargs):
+    """使用 DeepDOC 进行 PDF 解析：OCR + 版面 + 表格 + 图文提取，返回 sections 与 tables。"""
     callback = callback
     binary = binary
     pdf_parser = pdf_cls() if pdf_cls else Pdf()
@@ -74,6 +80,7 @@ def by_mineru(
         tenant_id: str | None = None,
         **kwargs,
 ):
+    """使用 MinerU 进行 PDF 解析（需配置 OCR 模型）。"""
     pdf_parser = None
     if tenant_id:
         if not mineru_llm_name:
@@ -112,6 +119,7 @@ def by_mineru(
 
 def by_docling(filename, binary=None, from_page=0, to_page=100000, lang="Chinese", callback=None, pdf_cls=None,
                **kwargs):
+    """使用 Docling 进行 PDF 解析。"""
     pdf_parser = DoclingParser()
     parse_method = kwargs.get("parse_method", "raw")
 
@@ -131,6 +139,7 @@ def by_docling(filename, binary=None, from_page=0, to_page=100000, lang="Chinese
 
 
 def by_tcadp(filename, binary=None, from_page=0, to_page=100000, lang="Chinese", callback=None, pdf_cls=None, **kwargs):
+    """使用腾讯云 TCADP 进行 PDF 解析。"""
     tcadp_parser = TCADPParser()
 
     if not tcadp_parser.check_installation():
@@ -148,6 +157,7 @@ def by_tcadp(filename, binary=None, from_page=0, to_page=100000, lang="Chinese",
 
 
 def by_plaintext(filename, binary=None, from_page=0, to_page=100000, callback=None, **kwargs):
+    """纯文本或视觉模型解析 PDF（无 OCR 或使用 Image2Text 模型）。"""
     layout_recognizer = (kwargs.get("layout_recognizer") or "").strip()
     if (not layout_recognizer) or (layout_recognizer == "Plain Text"):
         pdf_parser = PlainParser()
@@ -172,12 +182,13 @@ def by_plaintext(filename, binary=None, from_page=0, to_page=100000, callback=No
     return sections, tables, pdf_parser
 
 
+# 按 layout_recognize 配置选择的 PDF 解析器映射
 PARSERS = {
     "deepdoc": by_deepdoc,
     "mineru": by_mineru,
     "docling": by_docling,
     "tcadp": by_tcadp,
-    "plaintext": by_plaintext,  # default
+    "plaintext": by_plaintext,  # 默认
 }
 
 
@@ -648,10 +659,8 @@ def load_from_xml_v2(baseURI, rels_item_xml):
 
 def chunk(filename, binary=None, from_page=0, to_page=100000, lang="Chinese", callback=None, **kwargs):
     """
-        Supported file formats are docx, pdf, excel, txt.
-        This method apply the naive ways to chunk files.
-        Successive text will be sliced into pieces using 'delimiter'.
-        Next, these successive pieces are merge into chunks whose token number is no more than 'Max token number'.
+    通用文档分块入口。支持 docx、pdf、excel、txt、md、html、json、doc 等。
+    按分隔符切分再按 chunk_token_num 合并；支持嵌入文件、超链接、子分隔符、表格/图片上下文。
     """
     urls = set()
     url_res = []

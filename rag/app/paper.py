@@ -13,6 +13,10 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+# 学术论文解析模块
+# 功能：仅支持 PDF。提取标题、作者、摘要（单独成块）与正文段落，识别双栏排版，
+# 按标题层级分块，表格与图片可附加上下文，便于论文检索与引用。
+#
 
 import logging
 import copy
@@ -29,6 +33,8 @@ from common.parser_config_utils import normalize_layout_recognizer
 
 
 class Pdf(PdfParser):
+    """论文 PDF 解析：OCR + 版面 + 表格，提取 title/authors/abstract/sections，支持双栏排序。"""
+
     def __init__(self):
         self.model_speciess = ParserType.PAPER.value
         super().__init__()
@@ -144,8 +150,8 @@ class Pdf(PdfParser):
 def chunk(filename, binary=None, from_page=0, to_page=100000,
           lang="Chinese", callback=None, **kwargs):
     """
-        Only pdf is supported.
-        The abstract of the paper will be sliced as an entire chunk, and will not be sliced partly.
+    论文分块。仅支持 PDF。摘要单独成一块不切分；正文按标题层级合并为多个 chunk，
+    表格单独 tokenize，可选附加表格/图片上下文。
     """
     parser_config = kwargs.get(
         "parser_config", {
