@@ -13,6 +13,14 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+对话应用（dialog_app）：RAG 对话配置（Dialog）管理。
+
+- 创建/更新：set（校验 prompt_config、kb_ids、llm 等，名称去重）
+- 查询：get（含 kb_names）、list、next（分页，支持 owner_ids 过滤）
+- 删除：rm（软删，校验归属）
+- get_kb_names：根据 kb_ids 解析知识库名称供前端展示
+"""
 
 from quart import request
 from api.db.services import duplicate_name

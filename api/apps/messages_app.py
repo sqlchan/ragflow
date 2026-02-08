@@ -13,6 +13,15 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+消息应用（messages_app）：记忆（Memory）内消息的写入、查询与状态管理。
+
+- 写入：POST /（memory_id、agent_id、session_id、user_input、agent_response 等批量写入）
+- 遗忘/状态：DELETE /<memory_id>:<message_id>（标记遗忘）、PUT /<memory_id>:<message_id>（更新 status）
+- 搜索：GET /search（按 memory_id、query、相似度阈值等检索）
+- 列表：GET /（按 memory_ids、agent_id、session_id、limit 取最近消息）
+- 单条内容：GET /<memory_id>:<message_id>/content
+"""
 from quart import request
 from api.apps import login_required
 from api.db.services.memory_service import MemoryService

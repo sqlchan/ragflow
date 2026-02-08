@@ -13,6 +13,14 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License
 #
+"""
+系统应用（system_app）：系统状态、版本、健康检查与 API 令牌管理。
+
+- 版本与状态：version（RAGFlow 版本）、status（doc_engine/storage/database/redis、任务执行器心跳）
+- 健康与连通：healthz（综合健康检查）、ping（返回 pong）
+- API 令牌：new_token、token_list、token/<token> DELETE
+- 配置：config（如 registerEnabled 等）
+"""
 import logging
 from datetime import datetime
 import json

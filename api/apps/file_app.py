@@ -13,6 +13,17 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License
 #
+"""
+文件应用（file_app）：用户文件与文件夹管理（非知识库直传）。
+
+- 上传：upload（支持多文件、按路径创建文件夹，存对象存储）
+- 创建：create（新建文件夹或虚拟文件）
+- 列表与导航：list（当前目录）、root_folder、parent_folder、all_parent_folder
+- 删除：rm（递归删文件夹及关联文档）
+- 重命名：rename（校验扩展名与重名）
+- 获取内容：get/<file_id> 下载文件
+- 移动：mv（src_file_ids -> dest_file_id，支持文件夹递归）
+"""
 import logging
 import asyncio
 import os

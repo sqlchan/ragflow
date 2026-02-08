@@ -13,6 +13,14 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+API Token 应用（api_app）：对话/画布用 API 令牌管理。
+
+- 新建令牌：new_token（支持对话或 Agent 画布）
+- 令牌列表：token_list（按 dialog_id 或 canvas_id 查询）
+- 删除令牌：rm（批量删除指定 tenant 下的 tokens）
+- 统计：stats（PV/UV/速度/ token 数/轮次/点赞等，支持对话或 Agent）
+"""
 from datetime import datetime, timedelta
 from quart import request
 from api.db.db_models import APIToken

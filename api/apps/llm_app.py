@@ -13,6 +13,15 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+LLM 应用（llm_app）：大模型厂商与租户模型配置管理。
+
+- 厂商列表：factories（支持的 LLM 工厂及模型类型）
+- API Key：set_api_key（批量校验并保存某厂商下所有模型的 key）
+- 单模型：add_llm（各厂商不同鉴权字段封装）、delete_llm、enable_llm
+- 厂商级：delete_factory
+- 我的模型：my_llms（按租户聚合）、list（可选按 model_type 过滤，含可用状态）
+"""
 import logging
 import json
 import os

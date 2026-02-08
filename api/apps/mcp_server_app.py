@@ -13,6 +13,15 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+MCP 服务应用（mcp_server_app）：Model Context Protocol 服务器与工具管理。
+
+- 列表/详情：list（分页、关键词）、detail
+- 创建/更新/删除：create、update、rm
+- 批量：import（mcpServers 配置导入）、export（按 mcp_ids 导出配置）
+- 工具：list_tools（拉取并返回各 MCP 工具列表）、test_tool（单工具试调）、cache_tools（保存工具启用状态）
+- test_mcp：未登录可调，用于校验 URL/ server_type 是否可连并返回工具列表
+"""
 import asyncio
 
 from quart import Response, request

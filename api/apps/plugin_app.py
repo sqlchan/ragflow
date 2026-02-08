@@ -13,7 +13,11 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+插件应用（plugin_app）：全局插件能力暴露给前端/LLM。
 
+- llm_tools：GET 返回 GlobalPluginManager 中所有 LLM 工具的元数据列表，供界面或 Agent 调用
+"""
 
 from quart import Response
 from api.apps import login_required

@@ -13,6 +13,13 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License
 #
+"""
+文件与文档关联应用（file2document_app）：将文件系统中的文件转为知识库文档。
+
+- convert：将指定 file_ids 对应的文件（或文件夹内文件）关联到指定 kb_ids，
+  先解除原有文档关联再按知识库配置创建新文档并建立 file_id <-> document_id 映射
+- rm：解除 file_ids 与文档的关联并删除对应文档（不删底层文件）
+"""
 
 from pathlib import Path
 

@@ -13,6 +13,17 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+画布应用（canvas_app）：Agent 工作流与数据流画布 API。
+
+- 模板：templates 获取画布模板列表
+- 画布 CRUD：rm/set/get/getsse，列表 list，设置 setting
+- 运行与调试：completion（SSE 流式执行）、rerun、cancel、reset、debug
+- 数据流：DataFlow 类型走 Pipeline，支持 rerun、upload
+- 版本：getlistversion/getversion 画布 DSL 历史版本
+- 会话：sessions 按画布查会话列表；prompts 获取 Agent 提示词模板
+- 工具：input_form、test_db_connect（MySQL/PostgreSQL/MSSQL/DB2/Trino）、trace、download
+"""
 import asyncio
 import inspect
 import json

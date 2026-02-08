@@ -13,6 +13,17 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+知识库应用（kb_app）：数据集（Knowledgebase）的创建、更新、删除与高级能力。
+
+- 基本 CRUD：create、update、update_metadata_setting、detail、list、rm
+- 标签：<kb_id>/tags、tags（多 kb）、rm_tags、rename_tag
+- 知识图谱：<kb_id>/knowledge_graph（GET 查询 / DELETE 清空）
+- 元数据：get_meta、basic_info
+- 流水线日志：list_pipeline_logs、list_pipeline_dataset_logs、delete_pipeline_logs、pipeline_log_detail
+- GraphRAG/RAPTOR/脑图：run_graphrag、trace_graphrag、run_raptor、trace_raptor、run_mindmap、trace_mindmap、unbind_task
+- 嵌入校验：check_embedding（抽样 chunk 对比新旧向量余弦相似度，判断是否可切换模型）
+"""
 import json
 import logging
 import random

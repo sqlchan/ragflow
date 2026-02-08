@@ -13,6 +13,17 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+会话应用（conversation_app）：对话会话与 RAG 问答/语音/脑图。
+
+- 会话 CRUD：set（新建或更新）、get、getsse（API 拿对话配置）、rm、list
+- 对话补全：completion（流式/非流式，结合检索与 LLM）
+- 消息：delete_msg、thumbup（点赞与反馈）
+- 单轮问答：ask（基于知识库的流式问答）
+- 脑图：mindmap（根据问题与知识库生成脑图）
+- 相关问句：related_questions
+- 语音：sequence2txt（语音转文字，支持流式）、tts（文字转语音流）
+"""
 import json
 import os
 import re

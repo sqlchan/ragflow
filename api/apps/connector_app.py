@@ -13,6 +13,15 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+连接器应用（connector_app）：外部数据源连接器与 OAuth 授权。
+
+- 连接器 CRUD：set/list/get/<id>、resume、rebuild、rm、logs
+- Google：google/oauth/web/start（Drive/Gmail）、gmail/oauth/web/callback、
+  google-drive/oauth/web/callback、google/oauth/web/result 轮询授权结果
+- Box：box/oauth/web/start、box/oauth/web/callback、box/oauth/web/result
+- 使用 Redis 缓存 OAuth state/result，弹窗模板渲染授权结果页
+"""
 import asyncio
 import json
 import logging

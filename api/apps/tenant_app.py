@@ -13,6 +13,15 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+租户应用（tenant_app）：租户（团队）成员与邀请管理。
+
+- 成员列表：<tenant_id>/user/list（仅 owner 可查）
+- 邀请成员：<tenant_id>/user POST（按邮箱邀请，发邮件，写入 INVITE 角色）
+- 移除成员：<tenant_id>/user/<user_id> DELETE
+- 租户列表：list（当前用户加入的租户）
+- 同意邀请：agree/<tenant_id> PUT（将 INVITE 改为 NORMAL）
+"""
 import logging
 import asyncio
 from api.db import UserTenantRole

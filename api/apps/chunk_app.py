@@ -13,6 +13,14 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+分块应用（chunk_app）：知识库文档分块（Chunk）的增删改查与检索测试。
+
+- 列表/详情：list（按 doc_id 分页、关键词高亮）、get（单 chunk，去掉向量等内部字段）
+- 编辑：set（更新内容、关键词、可用状态等，QA 解析支持）、switch（批量改 available_int）、rm、create
+- 检索测试：retrieval_test（指定 kb_id/question 做检索，支持元数据过滤、关键词、重排、知识图谱）
+- 知识图谱：knowledge_graph（按 doc_id 取 graph/mind_map 数据）
+"""
 import asyncio
 import datetime
 import json

@@ -13,6 +13,14 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+apps 包：RAGFlow 后端 API 应用入口与蓝图注册。
+
+- 创建并配置 Quart 应用（CORS、Swagger、超时、Session 等）
+- 提供用户认证：从请求头解析 token、login_required 装饰器、login_user/logout_user
+- 自动扫描并注册各 *_app.py 与 sdk 下的 Blueprint，挂载到 /v1/<page_name> 或 /api/v1
+- 请求结束时关闭数据库连接，统一 404 与异常处理
+"""
 import logging
 import os
 import sys

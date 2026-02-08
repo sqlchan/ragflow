@@ -13,6 +13,16 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+用户应用（user_app）：登录、注册、个人设置、租户信息与忘记密码。
+
+- 登录：login（邮箱密码）、login/channels、login/<channel>、oauth/callback/<channel>；兼容 github_callback、feishu_callback
+- 登出：logout
+- 设置：setting（昵称、密码等）
+- 个人信息：info、tenant_info、set_tenant_info
+- 注册：register（校验邮箱、写用户与租户及默认 LLM/文件根目录）
+- 忘记密码：forget/captcha、forget/otp、forget/verify-otp、forget/reset-password（图形验证码 + 邮件 OTP）
+"""
 import json
 import logging
 import string

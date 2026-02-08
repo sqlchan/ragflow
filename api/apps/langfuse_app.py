@@ -13,7 +13,13 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+Langfuse 应用（langfuse_app）：与 Langfuse 可观测平台的 API Key 集成。
 
+- 设置/更新 Key：api_key POST/PUT（校验 secret_key、public_key、host，auth_check 通过后入库）
+- 查询 Key：api_key GET（返回当前租户的 Key 及 project_id/project_name）
+- 删除 Key：api_key DELETE
+"""
 
 from api.apps import current_user, login_required
 from langfuse import Langfuse

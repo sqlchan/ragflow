@@ -13,6 +13,13 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+搜索应用（search_app）：检索应用（Search App）的配置管理。
+
+- 创建：create（名称去重、写入 tenant_id/created_by）
+- 更新：update（search_id、name、search_config 等，合并 search_config）
+- 详情/列表/删除：detail、list（分页、owner_ids）、rm
+"""
 
 from quart import request
 from api.apps import current_user, login_required

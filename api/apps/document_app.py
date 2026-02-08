@@ -13,6 +13,17 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License
 #
+"""
+文档应用（document_app）：知识库内文档的上传、解析、元数据与运行管理。
+
+- 上传与创建：upload（多文件入库）、web_crawl（URL 转 PDF 入库）、create（虚拟文档）
+- 列表与筛选：list（分页、关键词、run_status/types/suffix、元数据条件）、filter、infos、thumbnails
+- 元数据：metadata/summary、metadata/update（批量）、update_metadata_setting（单文档）
+- 状态与运行：change_status、rm、run（解析/取消/删除后重跑）、rename、change_parser
+- 内容与附件：get/<doc_id> 下载、download/<attachment_id>、image/<image_id>
+- 解析：upload_and_parse（会话内上传并解析）、parse（URL 或文件解析）、set_meta
+- 上传信息：upload_info（供画布等场景）
+"""
 import asyncio
 import json
 import os.path

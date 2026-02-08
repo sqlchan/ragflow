@@ -13,16 +13,15 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-
 """
-RAG Evaluation API Endpoints
+RAG 评估应用（evaluation_app）：RAG 评测数据集、用例与评测运行管理。
 
-Provides REST API for RAG evaluation functionality including:
-- Dataset management
-- Test case management
-- Evaluation execution
-- Results retrieval
-- Configuration recommendations
+- 数据集：dataset 的 create/list/get/update/delete
+- 测试用例：dataset/<id>/case/add、case/import、cases、case/<id> 删除
+- 评测运行：run/start、run/<id>、run/<id>/results、run/list、run/<id> 删除
+- 分析与推荐：run/<id>/recommendations、compare（多 run 对比）
+- 导出：run/<id>/export
+- 单条实时评测：evaluate_single（接口预留）
 """
 
 from quart import request

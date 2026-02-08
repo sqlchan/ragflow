@@ -13,6 +13,14 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+"""
+记忆应用（memories_app）：Agent 长期记忆（Memory）的创建与配置管理。
+
+- 创建：POST /（name、memory_type、embd_id、llm_id 等）
+- 更新/删除：PUT/DELETE /<memory_id>
+- 列表：GET /（支持 tenant_id、memory_type、storage_type、keywords、分页）
+- 配置与详情：GET /<memory_id>/config、GET /<memory_id>（含消息列表与 agent 名称）
+"""
 import logging
 
 from quart import request
