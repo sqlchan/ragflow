@@ -14,12 +14,17 @@
 #  limitations under the License.
 #
 
+# ========== 搜索与结果标记（用于 LLM 输出解析） ==========
+# 搜索查询起止标记：模型在思考中若需发起搜索，须将查询写在这对标记之间
 BEGIN_SEARCH_QUERY = "<|begin_search_query|>"
 END_SEARCH_QUERY = "<|end_search_query|>"
+# 搜索结果起止标记：系统返回的检索内容会放在这对标记之间
 BEGIN_SEARCH_RESULT = "<|begin_search_result|>"
 END_SEARCH_RESULT = "<|end_search_result|>"
+# 单轮深度研究允许的最大搜索次数，防止无限检索
 MAX_SEARCH_LIMIT = 6
 
+# 推理提示词：指导模型以“分解问题 → 发起搜索 → 查看结果 → 再搜索/总结”的方式回答问题
 REASON_PROMPT = f"""You are an advanced reasoning agent. Your goal is to answer the user's question by breaking it down into a series of verifiable steps.
 
 You have access to a powerful search tool to find information.
@@ -102,6 +107,7 @@ Final Answer: The founder of craigslist, Craig Newmark, was born on December 6, 
 Now, begin your work. Please answer the following question by thinking step-by-step.
 """
 
+# 相关信息抽取提示词：从“已检索网页/文档”中抽取与当前搜索查询最相关的一条信息，用于填充搜索结果
 RELEVANT_EXTRACTION_PROMPT = """You are a highly efficient information extraction module. Your sole purpose is to extract the single most relevant piece of information from the provided `Searched Web Pages` that directly answers the `Current Search Query`.
 
 **Your Task:**
