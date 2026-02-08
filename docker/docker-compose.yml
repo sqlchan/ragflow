@@ -1,15 +1,21 @@
+# ========== 引入基础服务编排（MySQL、Redis、MinIO、ES/Infinity 等） ==========
 include:
   - ./docker-compose-base.yml
-# To ensure that the container processes the locally modified `service_conf.yaml.template` instead of the one included in its image, you need to mount the local `service_conf.yaml.template` to the container.
+
+# 为让容器使用本地修改的 service_conf.yaml.template 而非镜像内自带配置，需将本地文件挂载进容器。
+# ========== RAGFlow 应用服务定义 ==========
 services:
+  # ---------- RAGFlow 主服务（CPU 模式） ----------
   ragflow-cpu:
+    # 等待 MySQL 健康后再启动
     depends_on:
       mysql:
         condition: service_healthy
+    # 使用 profile：需带 --profile cpu 才会启动此服务
     profiles:
       - cpu
     image: ${RAGFLOW_IMAGE}
-    # Example configuration to set up an MCP server:
+    # 启用 MCP 服务器示例（取消注释并按需修改）：
     # command:
     #   - --enable-mcpserver
     #   - --mcp-host=0.0.0.0
@@ -18,14 +24,13 @@ services:
     #   - --mcp-script-path=/ragflow/mcp/server/server.py
     #   - --mcp-mode=self-host
     #   - --mcp-host-api-key=ragflow-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-    # Optional transport flags for MCP (customize if needed).
-    # Host mode need to combined with --no-transport-streamable-http-enabled flag, namely, host+streamable-http is not supported yet.
-    # The following are enabled by default unless explicitly disabled with --no-<flag>.
-    #   - --no-transport-sse-enabled # Disable legacy SSE endpoints (/sse and /messages/)
-    #   - --no-transport-streamable-http-enabled #  Disable Streamable HTTP transport (/mcp endpoint)
-    #   - --no-json-response # Disable JSON response mode in Streamable HTTP transport (instead of SSE over HTTP)
+    # MCP 传输选项（按需启用/禁用）。Host 模式需配合 --no-transport-streamable-http-enabled，即 host+streamable-http 暂不支持。
+    # 以下默认启用，可用 --no-<flag> 显式关闭：
+    #   - --no-transport-sse-enabled # 关闭传统 SSE 端点 (/sse 和 /messages/)
+    #   - --no-transport-streamable-http-enabled # 关闭 Streamable HTTP 传输 (/mcp)
+    #   - --no-json-response # 在 Streamable HTTP 中关闭 JSON 响应模式（改为 SSE over HTTP）
 
-    # Example configuration to start Admin server:
+    # 当前示例：仅启用 Admin 管理服务
     command:
       - --enable-adminserver
     ports:
@@ -33,7 +38,7 @@ services:
       - ${SVR_WEB_HTTPS_PORT}:443
       - ${SVR_HTTP_PORT}:9380
       - ${ADMIN_SVR_HTTP_PORT}:9381
-      - ${SVR_MCP_PORT}:9382 # entry for MCP (host_port:docker_port). The docker_port must match the value you set for `mcp-port` above.
+      - ${SVR_MCP_PORT}:9382 # MCP 入口（宿主机端口:容器端口），容器端口需与上面 mcp-port 一致
     volumes:
       - ./ragflow-logs:/ragflow/logs
       - ./nginx/ragflow.conf:/etc/nginx/conf.d/ragflow.conf
@@ -46,11 +51,11 @@ services:
     networks:
       - ragflow
     restart: unless-stopped
-    # https://docs.docker.com/engine/daemon/prometheus/#create-a-prometheus-configuration
-    # If you use Docker Desktop, the --add-host flag is optional. This flag ensures that the host's internal IP is exposed to the Prometheus container.
+    # 用于 Prometheus 等监控访问宿主机；Docker Desktop 下 --add-host 可选，此配置使宿主机 IP 对容器可见
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
+  # ---------- RAGFlow 主服务（GPU 模式） ----------
   ragflow-gpu:
     depends_on:
       mysql:
@@ -58,7 +63,7 @@ services:
     profiles:
       - gpu
     image: ${RAGFLOW_IMAGE}
-    # Example configuration to set up an MCP server:
+    # MCP 服务器示例配置（同上，可按需取消注释）
     # command:
     #   - --enable-mcpserver
     #   - --mcp-host=0.0.0.0
@@ -67,14 +72,11 @@ services:
     #   - --mcp-script-path=/ragflow/mcp/server/server.py
     #   - --mcp-mode=self-host
     #   - --mcp-host-api-key=ragflow-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-    # Optional transport flags for MCP (customize if needed).
-    # Host mode need to combined with --no-transport-streamable-http-enabled flag, namely, host+streamable-http is not supported yet.
-    # The following are enabled by default unless explicitly disabled with --no-<flag>.
-    #   - --no-transport-sse-enabled # Disable legacy SSE endpoints (/sse and /messages/)
-    #   - --no-transport-streamable-http-enabled #  Disable Streamable HTTP transport (/mcp endpoint)
-    #   - --no-json-response # Disable JSON response mode in Streamable HTTP transport (instead of SSE over HTTP)
-
-    # Example configuration to start Admin server:
+    # MCP 传输选项（按需自定义）。Host 模式需配合 --no-transport-streamable-http-enabled，即 host+streamable-http 暂不支持。
+    # 以下默认启用，可用 --no-<flag> 关闭：
+    #   - --no-transport-sse-enabled # 关闭传统 SSE 端点 (/sse、/messages/)
+    #   - --no-transport-streamable-http-enabled # 关闭 Streamable HTTP 传输 (/mcp)
+    #   - --no-json-response # 关闭 Streamable HTTP 的 JSON 响应模式（改为 SSE over HTTP）
     command:
       - --enable-adminserver
     ports:
@@ -82,7 +84,7 @@ services:
       - ${SVR_WEB_HTTPS_PORT}:443
       - ${SVR_HTTP_PORT}:9380
       - ${ADMIN_SVR_HTTP_PORT}:9381
-      - ${SVR_MCP_PORT}:9382 # entry for MCP (host_port:docker_port). The docker_port must match the value you set for `mcp-port` above.
+      - ${SVR_MCP_PORT}:9382 # MCP 入口（宿主机:容器），容器端口需与 mcp-port 一致
     volumes:
       - ./ragflow-logs:/ragflow/logs
       - ./nginx/ragflow.conf:/etc/nginx/conf.d/ragflow.conf
@@ -95,10 +97,9 @@ services:
     networks:
       - ragflow
     restart: unless-stopped
-    # https://docs.docker.com/engine/daemon/prometheus/#create-a-prometheus-configuration
-    # If you use Docker Desktop, the --add-host flag is optional. This flag ensures that the host's internal IP is exposed to the Prometheus container.
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    # 预留 GPU 资源，使用全部 NVIDIA GPU
     deploy:
       resources:
         reservations:
@@ -108,6 +109,7 @@ services:
               capabilities: [gpu]
 
 
+  # ---------- 任务执行器（Executor）示例，默认注释 ----------
   # executor:
   #   depends_on:
   #     mysql:
@@ -121,8 +123,6 @@ services:
   #   networks:
   #     - ragflow
   #   restart: unless-stopped
-  #   # https://docs.docker.com/engine/daemon/prometheus/#create-a-prometheus-configuration
-  #   # If you're using Docker Desktop, the --add-host flag is optional. This flag makes sure that the host's internal IP gets exposed to the Prometheus container.
   #   extra_hosts:
   #     - "host.docker.internal:host-gateway"
   #   deploy:
