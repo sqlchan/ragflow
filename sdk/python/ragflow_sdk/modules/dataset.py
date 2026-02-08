@@ -14,12 +14,23 @@
 #  limitations under the License.
 #
 
+"""
+DataSet（知识库/数据集）模块。
+
+封装知识库资源：包含解析配置、文档数量、分块方法等；
+支持更新知识库、上传文档、列出/删除文档、异步/同步解析文档、取消解析。
+"""
+
 from .base import Base
 from .document import Document
 
 
 class DataSet(Base):
+    """知识库（数据集）资源：管理文档上传、解析与文档列表。"""
+
     class ParserConfig(Base):
+        """知识库的解析配置（可由服务端扩展字段）。"""
+
         def __init__(self, rag, res_dict):
             super().__init__(rag, res_dict)
 
@@ -42,6 +53,7 @@ class DataSet(Base):
         super().__init__(rag, res_dict)
 
     def update(self, update_message: dict):
+        """更新知识库信息（如 name、description、chunk_method 等），并刷新当前对象。"""
         res = self.put(f"/datasets/{self.id}", update_message)
         res = res.json()
         if res.get("code") != 0:
@@ -51,6 +63,7 @@ class DataSet(Base):
         return self
 
     def upload_documents(self, document_list: list[dict]):
+        """批量上传文档到当前知识库；每项需含 display_name 与 blob（文件二进制），返回 Document 列表。"""
         url = f"/datasets/{self.id}/documents"
         files = [("file", (ele["display_name"], ele["blob"])) for ele in document_list]
         res = self.post(path=url, json=None, files=files)
@@ -75,6 +88,7 @@ class DataSet(Base):
         create_time_from: int = 0,
         create_time_to: int = 0,
     ):
+        """分页列出当前知识库下的文档，支持按 id、name、keywords、创建时间筛选。"""
         params = {
             "id": id,
             "name": name,
@@ -96,13 +110,14 @@ class DataSet(Base):
         raise Exception(res["message"])
 
     def delete_documents(self, ids: list[str] | None = None):
+        """按 ID 列表批量删除当前知识库下的文档。"""
         res = self.rm(f"/datasets/{self.id}/documents", {"ids": ids})
         res = res.json()
         if res.get("code") != 0:
             raise Exception(res["message"])
-        
-    
+
     def _get_documents_status(self, document_ids):
+        """轮询文档解析状态直至全部进入终态（DONE/FAIL/CANCEL），返回 (doc_id, run, chunk_count, token_count) 列表。"""
         import time
         terminal_states = {"DONE", "FAIL", "CANCEL"}
         interval_sec = 1
@@ -128,15 +143,16 @@ class DataSet(Base):
             if pending:
                 time.sleep(interval_sec)
         return finished
-    
+
     def async_parse_documents(self, document_ids):
+        """仅触发文档解析（异步），不等待完成。"""
         res = self.post(f"/datasets/{self.id}/chunks", {"document_ids": document_ids})
         res = res.json()
         if res.get("code") != 0:
             raise Exception(res.get("message"))
-        
 
     def parse_documents(self, document_ids):
+        """同步解析指定文档：先触发解析，再轮询直至全部完成；Ctrl+C 会取消解析。"""
         try:
             self.async_parse_documents(document_ids)
             self._get_documents_status(document_ids)
@@ -145,8 +161,8 @@ class DataSet(Base):
             
         return self._get_documents_status(document_ids)
 
-
     def async_cancel_parse_documents(self, document_ids):
+        """取消指定文档的解析任务。"""
         res = self.rm(f"/datasets/{self.id}/chunks", {"document_ids": document_ids})
         res = res.json()
         if res.get("code") != 0:

@@ -14,11 +14,20 @@
 #  limitations under the License.
 #
 
+"""
+Session（会话）与 Message 模块。
+
+Session 表示一条对话会话，可来自 Chat 或 Agent；
+支持向会话提问（ask）：流式或非流式，返回 Message（含回答内容与引用块）。
+"""
+
 import json
 from .base import Base
 
 
 class Session(Base):
+    """会话资源：绑定到某 Chat 或某 Agent，通过 ask 发起提问并获取 Message。"""
+
     def __init__(self, rag, res_dict):
         self.id = None
         self.name = "New session"
@@ -32,11 +41,10 @@ class Session(Base):
                 self.__session_type = "agent"
         super().__init__(rag, res_dict)
 
-
     def ask(self, question="", stream=False, **kwargs):
         """
-        Ask a question to the session. If stream=True, yields Message objects as they arrive (SSE streaming).
-        If stream=False, returns a single Message object for the final answer.
+        向当前会话提问。
+        stream=True 时按 SSE 流式逐个 yield Message；stream=False 时只 yield 最终一条 Message。
         """
         if self.__session_type == "agent":
             res = self._ask_agent(question, stream, **kwargs)
@@ -53,14 +61,14 @@ class Session(Base):
                 if line.startswith("data:"):
                     content = line[len("data:"):].strip()
                     if content == "[DONE]":
-                        break  # End of stream
+                        break
                 else:
                     content = line
 
                 try:
                     json_data = json.loads(content)
                 except json.JSONDecodeError:
-                    continue  # Skip lines that are not valid JSON
+                    continue
 
                 if (
                     (self.__session_type == "agent" and json_data.get("event") == "message_end")
@@ -77,9 +85,9 @@ class Session(Base):
             except ValueError:
                 raise Exception(f"Invalid response {res}")
             yield self._structure_answer(json_data["data"])
-        
 
     def _structure_answer(self, json_data):
+        """将接口返回的 JSON 转为 Message 对象（含 content、reference 等）。"""
         answer = ""
         if self.__session_type == "agent":
            answer = json_data["data"]["content"]
@@ -97,6 +105,7 @@ class Session(Base):
         return message
 
     def _ask_chat(self, question: str, stream: bool, **kwargs):
+        """调用 Chat 补全接口发起提问。"""
         json_data = {"question": question, "stream": stream, "session_id": self.id}
         json_data.update(kwargs)
         res = self.post(f"/chats/{self.chat_id}/completions",
@@ -104,6 +113,7 @@ class Session(Base):
         return res
 
     def _ask_agent(self, question: str, stream: bool, **kwargs):
+        """调用 Agent 补全接口发起提问。"""
         json_data = {"question": question, "stream": stream, "session_id": self.id}
         json_data.update(kwargs)
         res = self.post(f"/agents/{self.agent_id}/completions",
@@ -111,6 +121,7 @@ class Session(Base):
         return res
 
     def update(self, update_message):
+        """更新会话信息（仅 Chat 会话支持，如 name）。"""
         res = self.put(f"/chats/{self.chat_id}/sessions/{self.id}",
                        update_message)
         res = res.json()
@@ -119,6 +130,8 @@ class Session(Base):
 
 
 class Message(Base):
+    """单条对话消息：包含 content、role、reference（引用块）等，由 Session.ask 返回。"""
+
     def __init__(self, rag, res_dict):
         self.content = "Hi! I am your assistant, can I help you?"
         self.reference = None

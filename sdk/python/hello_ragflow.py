@@ -14,6 +14,11 @@
 #  limitations under the License.
 #
 
+"""
+RAGFlow SDK 简单示例：打印当前安装的 ragflow_sdk 版本号。
+可用于验证 SDK 是否安装成功。
+"""
+
 import ragflow_sdk
 
 print(ragflow_sdk.__version__)

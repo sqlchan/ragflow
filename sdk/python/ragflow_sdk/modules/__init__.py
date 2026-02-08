@@ -13,3 +13,5 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
+
+# 子模块由包外通过 ragflow_sdk 直接引用（RAGFlow、DataSet、Chat 等），此处仅作包占位。
